@@ -55,6 +55,7 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
 
         _store = new AppDataStore();
+        StartupManager.RefreshPathIfEnabled();
         _explainer = new FolderExplainer(_store);
         _hotkeys = new GlobalHotkeyManager();
 
@@ -163,6 +164,20 @@ public partial class App : System.Windows.Application
         menu.Items.Add(toggleItem);
 
         menu.Items.Add(new WinForms.ToolStripSeparator());
+
+        var autoStartItem = new WinForms.ToolStripMenuItem("开机自动启动")
+        {
+            CheckOnClick = true,
+            Checked = StartupManager.IsEnabled()
+        };
+        autoStartItem.Click += (_, _) =>
+        {
+            var (ok, _) = StartupManager.SetEnabled(autoStartItem.Checked);
+            if (!ok) autoStartItem.Checked = StartupManager.IsEnabled();
+            _dashboardWindow?.SyncAutoStartCheckbox();
+        };
+        menu.Opening += (_, _) => autoStartItem.Checked = StartupManager.IsEnabled();
+        menu.Items.Add(autoStartItem);
 
         var clearCacheItem = new WinForms.ToolStripMenuItem("清空自动缓存并重算");
         clearCacheItem.Click += (_, _) => _explainer?.ClearCache(keepManual: true);

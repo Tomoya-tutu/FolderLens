@@ -282,6 +282,14 @@
                                         <RadioButton x:Name="RbStyleText" GroupName="StyleGroup" Content="极简纯文字（无底色，类似 VS Code 注释）" Checked="SettingsControl_Changed"/>
                                     </StackPanel>
                                 </Grid>
+
+                                <Border Background="#F9FAFB" CornerRadius="6" Padding="10,8" Margin="0,8,0,0">
+                                    <CheckBox x:Name="ChkAutoStart"
+                                              Content="开机自动启动（静默驻留右下角托盘，不弹出控制面板，无需管理员权限）"
+                                              Foreground="#374151"
+                                              Checked="ChkAutoStart_Changed"
+                                              Unchecked="ChkAutoStart_Changed"/>
+                                </Border>
                             </StackPanel>
                         </Border>
 
@@ -553,92 +561,117 @@
 
             <!-- TAB 5: About & User Guide -->
             <TabItem Header="  软件说明与关于  " Padding="10,6">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
-                    <StackPanel>
-                        <!-- Hero Author & Version Card -->
-                        <Border Style="{StaticResource CardStyle}">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
+                <Grid Margin="0,10,0,0" ClipToBounds="True">
+                    <!-- Clear right-aligned full-page background watermark -->
+                    <Image Source="pack://application:,,,/Assets/gemini-chan.png"
+                           HorizontalAlignment="Right"
+                           VerticalAlignment="Bottom"
+                           MaxHeight="375"
+                           Margin="0,12,8,4"
+                           Stretch="Uniform"
+                           Opacity="0.62"
+                           IsHitTestVisible="False"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
+
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer.Resources>
+                            <LinearGradientBrush x:Key="WatermarkCardBg" StartPoint="0,0" EndPoint="1,0">
+                                <GradientStop Color="#E0FFFFFF" Offset="0.0"/>
+                                <GradientStop Color="#CCFFFFFF" Offset="0.52"/>
+                                <GradientStop Color="#28FFFFFF" Offset="1.0"/>
+                            </LinearGradientBrush>
+                        </ScrollViewer.Resources>
+                        <StackPanel>
+                            <!-- Hero Author & Version Card -->
+                            <Border CornerRadius="12" BorderBrush="#D8D4F8" BorderThickness="1" Padding="16,14" Margin="0,0,0,12" Background="{StaticResource WatermarkCardBg}">
                                 <StackPanel>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="AI 文件夹行内说明" FontSize="17" FontWeight="SemiBold" Foreground="#111827"/>
+                                        <TextBlock Text="FolderLens · AI 文件夹行内说明" FontSize="17" FontWeight="SemiBold" Foreground="#111827"/>
                                         <Border Background="#DBEAFE" CornerRadius="6" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
                                             <TextBlock Text="v1.0.0" FontSize="11.5" FontWeight="SemiBold" Foreground="#1E40AF"/>
                                         </Border>
                                     </StackPanel>
-                                    <TextBlock Text="专为中文 Windows 资源管理器打造的半透明行内注释插件——只读解释、绝不挪动文件、开箱即用。" Foreground="#4B5563" Margin="0,5,0,10" TextWrapping="Wrap"/>
+                                    <TextBlock Text="专为中文 Windows 资源管理器打造的半透明行内注释插件——只读解释、绝不挪动文件、开箱即用。" Foreground="#374151" Margin="0,5,0,10" TextWrapping="Wrap"/>
+
+                                    <!-- Gemini 4 Credit Banner -->
+                                    <Border Background="#CCEDE9FE" BorderBrush="#C4B5FD" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,0,12" HorizontalAlignment="Left">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="✦ " FontSize="13" FontWeight="Bold" Foreground="#7C3AED"/>
+                                            <TextBlock Text="代码来自伟大的 Gemini 4 by Antigravity" FontSize="12.5" FontWeight="SemiBold" Foreground="#5B21B6"/>
+                                        </StackPanel>
+                                    </Border>
 
                                     <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="85"/>
-                                            <ColumnDefinition Width="180"/>
-                                            <ColumnDefinition Width="85"/>
+                                            <ColumnDefinition Width="84"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="26"/>
+                                            <RowDefinition Height="28"/>
+                                            <RowDefinition Height="28"/>
                                             <RowDefinition Height="26"/>
                                             <RowDefinition Height="26"/>
                                         </Grid.RowDefinitions>
 
-                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="作者 / 维护：" Foreground="#6B7280" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="作者 / 维护：" Foreground="#4B5563" VerticalAlignment="Center"/>
                                         <TextBlock Grid.Row="0" Grid.Column="1" Text="Tomoya" FontWeight="SemiBold" Foreground="#111827" VerticalAlignment="Center"/>
 
-                                        <TextBlock Grid.Row="0" Grid.Column="2" Text="联系 QQ：" Foreground="#6B7280" VerticalAlignment="Center"/>
-                                        <StackPanel Grid.Row="0" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="联系 QQ：" Foreground="#4B5563" VerticalAlignment="Center"/>
+                                        <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="2219425196" FontWeight="SemiBold" Foreground="#111827" VerticalAlignment="Center"/>
                                             <Button x:Name="BtnCopyQq" Content="复制 QQ" Style="{StaticResource SoftBtn}" Padding="7,2" FontSize="11" Margin="8,0,0,0" Click="BtnCopyQq_Click"/>
                                         </StackPanel>
 
-                                        <TextBlock Grid.Row="1" Grid.Column="0" Text="创建日期：" Foreground="#6B7280" VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Row="1" Grid.Column="1" Text="2026-12-13" Foreground="#374151" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="2" Grid.Column="0" Text="GitHub：" Foreground="#4B5563" VerticalAlignment="Center"/>
+                                        <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="github.com/Tomoya-tutu/FolderLens" Foreground="#2563EB" FontWeight="Medium" VerticalAlignment="Center"/>
+                                            <Button Content="打开主页 ↗" Style="{StaticResource SoftBtn}" Padding="7,2" FontSize="11" Margin="8,0,0,0" Click="BtnOpenGithub_Click"/>
+                                        </StackPanel>
 
-                                        <TextBlock Grid.Row="1" Grid.Column="2" Text="最近维护：" Foreground="#6B7280" VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Row="1" Grid.Column="3" Text="2026-12-13（v1.0.0 首个公开分享版）" Foreground="#374151" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="3" Grid.Column="0" Text="创建 / 维护：" Foreground="#4B5563" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="3" Grid.Column="1" Text="2026-12-13（v1.0.0 首个公开分享版）" Foreground="#1F2937" VerticalAlignment="Center"/>
 
-                                        <TextBlock Grid.Row="2" Grid.Column="0" Text="适用系统：" Foreground="#6B7280" VerticalAlignment="Center"/>
-                                        <TextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" Text="Windows 10 / Windows 11（资源管理器“详细信息”视图）" Foreground="#374151" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="4" Grid.Column="0" Text="适用系统：" Foreground="#4B5563" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Row="4" Grid.Column="1" Text="Windows 10 / Windows 11（资源管理器“详细信息”视图）" Foreground="#1F2937" VerticalAlignment="Center"/>
                                     </Grid>
                                 </StackPanel>
-                            </Grid>
-                        </Border>
+                            </Border>
 
-                        <!-- Quick Start Guide -->
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel>
-                                <TextBlock Text="快速上手指南" FontSize="14" FontWeight="SemiBold" Foreground="#111827" Margin="0,0,0,8"/>
-                                <TextBlock TextWrapping="Wrap" Foreground="#374151" LineHeight="21">
-                                    <Run FontWeight="SemiBold" Text="1. 开箱即用（默认 L1 档）："/>
-                                    <Run Text="打开 Windows 资源管理器（保持「详细信息」视图），文件夹名称右侧会自动浮现半透明说明标签；无需任何网络或配置，自动识别常见软件、Steam 游戏库、办公文档与目录体积。"/><LineBreak/>
-                                    <Run FontWeight="SemiBold" Text="2. 四档自由切换且互不丢档："/><LineBreak/>
-                                    <Run Text="    • L0 极速元数据：仅看目录名、数量和后缀，绝对零隐私接触。"/><LineBreak/>
-                                    <Run Text="    • L1 本地深度透视：纯离线深入子目录统计体积、活跃时间、主程序与文档标题。"/><LineBreak/>
-                                    <Run Text="    • L2 本地 AI 大模型：支持一键接入 KoboldCpp / Ollama / LM Studio / llama.cpp，数据全程不出本机。"/><LineBreak/>
-                                    <Run Text="    • L3 云端 AI 大模型：支持 DeepSeek / 硅基流动 / 通义千问 / OpenAI 等兼容 API，带黑名单防火墙与敏感信息自动脱敏。"/><LineBreak/>
-                                    <Run FontWeight="SemiBold" Text="3. 智能持久化存档："/>
-                                    <Run Text="所有档位的注释独立保存在本地，重启或反复打开目录 0 延迟秒出；仅当文件夹内真实新增/删改文件时才增量重算，不重复消耗算力或 Token。"/><LineBreak/>
-                                    <Run FontWeight="SemiBold" Text="4. 常用全局快捷键（可在首页自定义）："/>
-                                    <Run Text="Ctrl+Alt+H 一键隐藏/显示标签（投屏防社死）；Ctrl+Alt+R 强制刷新重绘；Ctrl+Alt+P 呼出/收起控制面板。"/>
-                                </TextBlock>
-                            </StackPanel>
-                        </Border>
+                            <!-- Quick Start Guide -->
+                            <Border Style="{StaticResource CardStyle}" Background="{StaticResource WatermarkCardBg}">
+                                <StackPanel>
+                                    <TextBlock Text="快速上手指南" FontSize="14" FontWeight="SemiBold" Foreground="#111827" Margin="0,0,0,8"/>
+                                    <TextBlock TextWrapping="Wrap" Foreground="#1F2937" LineHeight="21">
+                                        <Run FontWeight="SemiBold" Text="1. 开箱即用（默认 L1 档）："/>
+                                        <Run Text="打开 Windows 资源管理器（保持「详细信息」视图），文件夹名称右侧会自动浮现半透明说明标签；无需任何网络或配置，自动识别常见软件、Steam 游戏库、办公文档与目录体积。"/><LineBreak/>
+                                        <Run FontWeight="SemiBold" Text="2. 四档自由切换且互不丢档："/><LineBreak/>
+                                        <Run Text="    • L0 极速元数据：仅看目录名、数量和后缀，绝对零隐私接触。"/><LineBreak/>
+                                        <Run Text="    • L1 本地深度透视：纯离线深入子目录统计体积、活跃时间、主程序与文档标题。"/><LineBreak/>
+                                        <Run Text="    • L2 本地 AI 大模型：支持一键接入 KoboldCpp / Ollama / LM Studio / llama.cpp，数据全程不出本机。"/><LineBreak/>
+                                        <Run Text="    • L3 云端 AI 大模型：支持 DeepSeek / 硅基流动 / 通义千问 / OpenAI 等兼容 API，带黑名单防火墙与敏感信息自动脱敏。"/><LineBreak/>
+                                        <Run FontWeight="SemiBold" Text="3. 智能持久化存档："/>
+                                        <Run Text="所有档位的注释独立保存在本地，重启或反复打开目录 0 延迟秒出；仅当文件夹内真实新增/删改文件时才增量重算，不重复消耗算力或 Token。"/><LineBreak/>
+                                        <Run FontWeight="SemiBold" Text="4. 常用全局快捷键（可在首页自定义）："/>
+                                        <Run Text="Ctrl+Alt+H 一键隐藏/显示标签（投屏防社死）；Ctrl+Alt+R 强制刷新重绘；Ctrl+Alt+P 呼出/收起控制面板。"/>
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
 
-                        <!-- Safety & Uninstall Note -->
-                        <Border Style="{StaticResource CardStyle}" Margin="0">
-                            <StackPanel>
-                                <TextBlock Text="绿色安全与卸载说明" FontSize="14" FontWeight="SemiBold" Foreground="#111827" Margin="0,0,0,6"/>
-                                <TextBlock TextWrapping="Wrap" Foreground="#4B5563" LineHeight="20" FontSize="12">
-                                    <Run Text="• 本工具采用纯外挂透明穿透层 + Windows UI Automation 方案，不注入 explorer.exe，不修改注册表，绝不重命名或移动你的任何文件。"/><LineBreak/>
-                                    <Run Text="• 配置与缓存仅保存在 %AppData%\FolderHintOverlay\（可在本软件「缓存与手动备注」页一键打开）。"/><LineBreak/>
-                                    <Run Text="• 卸载方式：在右下角托盘退出程序后，直接删除本 exe 即可彻底清理，无后台残留。"/>
-                                </TextBlock>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
+                            <!-- Safety & Uninstall Note -->
+                            <Border Style="{StaticResource CardStyle}" Background="{StaticResource WatermarkCardBg}" Margin="0">
+                                <StackPanel>
+                                    <TextBlock Text="绿色安全与卸载说明" FontSize="14" FontWeight="SemiBold" Foreground="#111827" Margin="0,0,0,6"/>
+                                    <TextBlock TextWrapping="Wrap" Foreground="#374151" LineHeight="20" FontSize="12">
+                                        <Run Text="• 本工具采用纯外挂透明穿透层 + Windows UI Automation 方案，不注入 explorer.exe，绝不重命名或移动你的任何文件；仅在主动勾选“开机自启”时写入当前用户启动项（取消勾选即自动清理）。"/><LineBreak/>
+                                        <Run Text="• 配置与缓存仅保存在 %AppData%\FolderHintOverlay\（可在本软件「缓存与手动备注」页一键打开）。"/><LineBreak/>
+                                        <Run Text="• 卸载方式：在右下角托盘退出程序后，直接删除本 exe 即可彻底清理，无后台残留。"/>
+                                    </TextBlock>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
             </TabItem>
         </TabControl>
 

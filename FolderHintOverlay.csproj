@@ -19,4 +19,8 @@
     <Copyright>Copyright © 2026 Tomoya (QQ: 2219425196)</Copyright>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Resource Include="Assets\gemini-chan.png" />
+  </ItemGroup>
+
 </Project>

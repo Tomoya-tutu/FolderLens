@@ -88,6 +88,7 @@ public partial class DashboardWindow : Window
 
         RbStylePill.IsChecked = s.VisualStyle == TagVisualStyle.SoftPill;
         RbStyleText.IsChecked = s.VisualStyle == TagVisualStyle.MinimalText;
+        ChkAutoStart.IsChecked = StartupManager.IsEnabled();
 
         TxtLocalUrl.Text = s.LocalAiBaseUrl;
         TxtLocalKey.Text = s.LocalAiApiKey;
@@ -145,6 +146,27 @@ public partial class DashboardWindow : Window
             StatusBadgeText.Text = "已暂停";
             ToggleEnableBtn.Content = "恢复显示";
         }
+    }
+
+    public void SyncAutoStartCheckbox()
+    {
+        _isLoadingUi = true;
+        ChkAutoStart.IsChecked = StartupManager.IsEnabled();
+        _isLoadingUi = false;
+    }
+
+    private void ChkAutoStart_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isLoadingUi) return;
+        bool want = ChkAutoStart.IsChecked == true;
+        var (ok, msg) = StartupManager.SetEnabled(want);
+        if (!ok)
+        {
+            _isLoadingUi = true;
+            ChkAutoStart.IsChecked = StartupManager.IsEnabled();
+            _isLoadingUi = false;
+        }
+        FooterStatusText.Text = msg;
     }
 
     private void BtnForceRefresh_Click(object sender, RoutedEventArgs e)
@@ -558,6 +580,19 @@ public partial class DashboardWindow : Window
         _explainer.ReanalyzeEntry(row.PathKey);
         RefreshCacheGrid();
         FooterStatusText.Text = $"已重置“{row.FolderName}”，切回资源管理器将按当前档位重新生成说明。";
+    }
+
+    private void BtnOpenGithub_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "https://github.com/Tomoya-tutu/FolderLens",
+                UseShellExecute = true
+            });
+        }
+        catch { }
     }
 
     private void BtnCopyQq_Click(object sender, RoutedEventArgs e)

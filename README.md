@@ -8,7 +8,7 @@
 
 ## 核心特性
 
-- **零入侵透明行内标签**：采用纯外挂透明穿透层 + Windows UI Automation，不注入 `explorer.exe`，不修改注册表，绝不重命名或搬运任何原文件。
+- **零入侵透明行内标签**：采用纯外挂透明穿透层 + Windows UI Automation，不注入 `explorer.exe`，绝不重命名或搬运任何原文件；支持一键开关**开机静默自启**（当前用户级，无需管理员权限）。
 - **前景弹窗智能挖空**：悬停原生提示框（`tooltips_class32`）、右键菜单、置顶小窗弹出时精确裁剪让路，绝不穿模重影；超长文件夹名自动避让不撞列。
 - **L0 ~ L3 四档分级制度（分档独立存档）**：随时上下切换档位，已生成的 L2/L3 AI 注释永久保存在独立槽位，降级不丢档、切回秒恢复。
 - **目录变更指纹检测**：本地持久化存档，重启或反复打开目录 0 延迟秒出；仅当文件夹内真实新增/删改文件时自动增量重算。
@@ -57,10 +57,16 @@ powershell -ExecutionPolicy Bypass -File .\publish.ps1
 
 ---
 
-## 作者与维护
+## 作者与致谢
+
+<img align="right" src="./Assets/gemini-chan.png" width="160" alt="Gemini 4 by Antigravity" />
 
 - **作者 / 维护**：Tomoya
+- **GitHub 仓库**：[https://github.com/Tomoya-tutu/FolderLens](https://github.com/Tomoya-tutu/FolderLens)
 - **联系 QQ**：`2219425196`
 - **创建日期**：2026-12-13
 - **当前版本**：`v1.0.0`（2026-12-13）
+- **代码致谢**：✦ 代码来自伟大的 **Gemini 4 by Antigravity**
 - **开源协议**：[MIT License](./LICENSE)
+
+<br clear="right" />
