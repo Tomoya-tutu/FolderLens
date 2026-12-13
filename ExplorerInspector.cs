@@ -1,0 +1,559 @@
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows;
+using System.Windows.Automation;
+
+namespace FolderHintOverlay;
+
+public sealed record VisibleFolderItem(
+    string Name,
+    string? FullPath,
+    double TextLeftPx,
+    double RowTopPx,
+    double RowHeightPx,
+    double NameColumnRightPx);
+
+public sealed record ExplorerSnapshot(
+    IntPtr ExplorerHwnd,
+    string? CurrentDirectory,
+    Rect ViewportPx,
+    List<VisibleFolderItem> Items,
+    List<Rect> OccludingRectsPx);
+
+public sealed class ExplorerInspector
+{
+    private IntPtr _lastExplorerHwnd;
+    private IntPtr _lastDirectUiHwnd;
+    private string _lastWindowTitle = "";
+    private string? _cachedDir;
+    private DateTime _lastDirCheckUtc = DateTime.MinValue;
+
+    public void ResetHandles()
+    {
+        _lastExplorerHwnd = IntPtr.Zero;
+        _lastDirectUiHwnd = IntPtr.Zero;
+        _lastWindowTitle = "";
+        _cachedDir = null;
+        _lastDirCheckUtc = DateTime.MinValue;
+    }
+
+    public ExplorerSnapshot? CaptureActiveExplorer(IntPtr ignoreOverlayHwnd)
+    {
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero || IsIconic(fg))
+            return null;
+
+        if (!string.Equals(GetWindowClassName(fg), "CabinetWClass", StringComparison.Ordinal))
+            return null;
+
+        // Hide cleanly while a right-click context menu or popup menu is open
+        if (IsInMenuMode(fg))
+            return null;
+
+        var (directUiHwnd, listElem) = FindActiveListElement(fg);
+        if (directUiHwnd == IntPtr.Zero || listElem == null)
+            return null;
+
+        Rect listRect;
+        try
+        {
+            listRect = listElem.Current.BoundingRectangle;
+            if (listRect.IsEmpty || listRect.Width < 50 || listRect.Height < 30)
+                return null;
+        }
+        catch
+        {
+            return null;
+        }
+
+        // Find Header to get exact top clip (below column headers) and Name column right boundary
+        double clipTop = listRect.Top;
+        double nameColRight = listRect.Right;
+        bool isDetailsView = false;
+
+        try
+        {
+            var header = listElem.FindFirst(
+                TreeScope.Children,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Header));
+
+            if (header != null)
+            {
+                var hRect = header.Current.BoundingRectangle;
+                if (!hRect.IsEmpty && hRect.Height > 0)
+                {
+                    clipTop = Math.Max(clipTop, hRect.Bottom);
+                    isDetailsView = true;
+                }
+
+                var headerItems = header.FindAll(
+                    TreeScope.Children,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.HeaderItem));
+
+                if (headerItems.Count > 0)
+                {
+                    // First column is usually Name ("名称" / "Name")
+                    var firstColRect = headerItems[0].Current.BoundingRectangle;
+                    if (!firstColRect.IsEmpty && firstColRect.Right > listRect.Left + 40)
+                    {
+                        nameColRight = Math.Min(listRect.Right, firstColRect.Right);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Continue with fallback bounds
+        }
+
+        // Only draw inline labels in Details view (where there's a Name column with horizontal space)
+        if (!isDetailsView)
+            return null;
+
+        var viewport = new Rect(
+            listRect.Left,
+            clipTop,
+            Math.Max(0, listRect.Width),
+            Math.Max(0, listRect.Bottom - clipTop));
+
+        if (viewport.Height < 10)
+            return null;
+
+        string? currentDir = GetCurrentDirectoryCached(fg);
+
+        var items = new List<VisibleFolderItem>();
+
+        try
+        {
+            var itemCache = new CacheRequest();
+            itemCache.Add(AutomationElement.NameProperty);
+            itemCache.Add(AutomationElement.BoundingRectangleProperty);
+            itemCache.Add(AutomationElement.IsOffscreenProperty);
+            itemCache.TreeScope = TreeScope.Element;
+
+            AutomationElementCollection listItems;
+            using (itemCache.Activate())
+            {
+                listItems = listElem.FindAll(
+                    TreeScope.Children,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem));
+            }
+
+            double? cachedNameTextLeft = null;
+            double? cachedNameColRight = null;
+
+            foreach (AutomationElement item in listItems)
+            {
+                Rect rowRect;
+                string name;
+                try
+                {
+                    if (item.Cached.IsOffscreen)
+                        continue;
+
+                    rowRect = item.Cached.BoundingRectangle;
+                    if (rowRect.IsEmpty || rowRect.Bottom <= viewport.Top || rowRect.Top >= viewport.Bottom)
+                        continue;
+
+                    name = item.Cached.Name;
+                    if (string.IsNullOrWhiteSpace(name))
+                        continue;
+                }
+                catch
+                {
+                    continue;
+                }
+
+                string? fullPath = null;
+                bool isFolder = false;
+
+                if (!string.IsNullOrEmpty(currentDir))
+                {
+                    var candidate = Path.Combine(currentDir, name);
+                    if (Directory.Exists(candidate))
+                    {
+                        isFolder = true;
+                        fullPath = candidate;
+                    }
+                    else if (File.Exists(candidate))
+                    {
+                        // Skip regular files; only annotate folders
+                        continue;
+                    }
+                }
+
+                // Fallback or verify folder type via UIA + get exact Name cell Left & Right
+                double textLeft = cachedNameTextLeft ?? (rowRect.Left + 36);
+                double itemNameColRight = cachedNameColRight ?? nameColRight;
+
+                if (!isFolder || cachedNameTextLeft == null)
+                {
+                    try
+                    {
+                        var subCache = new CacheRequest();
+                        subCache.Add(AutomationElement.AutomationIdProperty);
+                        subCache.Add(AutomationElement.BoundingRectangleProperty);
+                        subCache.Add(ValuePattern.Pattern);
+                        subCache.Add(ValuePattern.ValueProperty);
+                        subCache.TreeScope = TreeScope.Element;
+
+                        using (subCache.Activate())
+                        {
+                            var children = item.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition);
+                            foreach (AutomationElement child in children)
+                            {
+                                var autoId = child.Cached.AutomationId;
+                                if (autoId == "System.ItemNameDisplay")
+                                {
+                                    var nr = child.Cached.BoundingRectangle;
+                                    if (!nr.IsEmpty && nr.Left > 0)
+                                    {
+                                        textLeft = nr.Left;
+                                        cachedNameTextLeft = nr.Left;
+                                        if (nr.Right > nr.Left + 40)
+                                        {
+                                            itemNameColRight = Math.Min(viewport.Right, nr.Right);
+                                            cachedNameColRight = itemNameColRight;
+                                        }
+                                    }
+                                }
+                                else if (!isFolder && autoId == "System.ItemTypeText")
+                                {
+                                    if (child.TryGetCachedPattern(ValuePattern.Pattern, out var patObj) &&
+                                        patObj is ValuePattern vp)
+                                    {
+                                        var typeText = vp.Cached.Value ?? "";
+                                        if (typeText.Contains("文件夹", StringComparison.OrdinalIgnoreCase) ||
+                                            typeText.Contains("Folder", StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            isFolder = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        // Best-effort UIA child inspection
+                    }
+                }
+
+                if (!isFolder)
+                    continue;
+
+                items.Add(new VisibleFolderItem(
+                    name,
+                    fullPath,
+                    textLeft,
+                    rowRect.Top,
+                    rowRect.Height,
+                    itemNameColRight));
+            }
+        }
+        catch
+        {
+            _lastDirectUiHwnd = IntPtr.Zero;
+            return null;
+        }
+
+        var occluders = CollectOccludingRectsAbove(fg, ignoreOverlayHwnd, viewport);
+        return new ExplorerSnapshot(fg, currentDir, viewport, items, occluders);
+    }
+
+    private static List<Rect> CollectOccludingRectsAbove(IntPtr explorerHwnd, IntPtr ignoreOverlayHwnd, Rect viewport)
+    {
+        var result = new List<Rect>();
+        IntPtr cur = GetWindow(explorerHwnd, GW_HWNDPREV);
+        int safety = 0;
+        double vpArea = Math.Max(1.0, viewport.Width * viewport.Height);
+
+        while (cur != IntPtr.Zero && safety++ < 150)
+        {
+            if (cur != ignoreOverlayHwnd && IsWindowVisible(cur) && !IsIconic(cur) && !IsWindowCloaked(cur))
+            {
+                string cls = GetWindowClassName(cur);
+                bool isKnownPopup =
+                    cls.Equals("tooltips_class32", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("#32768", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("ComboLBox", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("Auto-Suggest Dropdown", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("Xaml_WindowedPopupClass", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("DropDown", StringComparison.OrdinalIgnoreCase);
+
+                int exStyle = GetWindowLong(cur, GWL_EXSTYLE);
+                bool isTopmost = (exStyle & WS_EX_TOPMOST) != 0;
+                bool isClickThrough = (exStyle & WS_EX_TRANSPARENT) != 0;
+                bool hasTitle = GetWindowTextLength(cur) > 0;
+
+                // Only clip known Explorer popups/tooltips OR real titled topmost windows
+                // (never clip nameless hidden Win10 IME / system helper windows!)
+                if (isKnownPopup || (isTopmost && !isClickThrough && hasTitle))
+                {
+                    if (GetWindowRect(cur, out var r))
+                    {
+                        double w = r.Right - r.Left;
+                        double h = r.Bottom - r.Top;
+                        if (w > 8 && h > 8)
+                        {
+                            double pad = isKnownPopup ? 2.0 : 0.0;
+                            var ocRect = new Rect(r.Left - pad, r.Top - pad, w + pad * 2, h + pad * 2);
+                            if (ocRect.IntersectsWith(viewport))
+                            {
+                                // Guard against invisible fullscreen overlays accidentally masking the entire list
+                                var inter = Rect.Intersect(ocRect, viewport);
+                                double coverRatio = (inter.Width * inter.Height) / vpArea;
+                                bool isSuspiciousFullscreenHelper = !isKnownPopup && coverRatio > 0.85 && (exStyle & WS_EX_TOOLWINDOW) != 0;
+
+                                bool isZeroAlpha = !isKnownPopup && (exStyle & WS_EX_LAYERED) != 0 &&
+                                    GetLayeredWindowAttributes(cur, out _, out byte alpha, out uint flags) &&
+                                    (flags & LWA_ALPHA) != 0 && alpha == 0;
+
+                                if (!isSuspiciousFullscreenHelper && !isZeroAlpha)
+                                    result.Add(ocRect);
+                            }
+                        }
+                    }
+                }
+            }
+
+            cur = GetWindow(cur, GW_HWNDPREV);
+        }
+
+        return result;
+    }
+
+    private static bool IsWindowCloaked(IntPtr hwnd)
+    {
+        try
+        {
+            int cloaked = 0;
+            int hr = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out cloaked, sizeof(int));
+            return hr == 0 && cloaked != 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private (IntPtr DirectUiHwnd, AutomationElement? ListElement) FindActiveListElement(IntPtr explorerHwnd)
+    {
+        if (explorerHwnd == _lastExplorerHwnd &&
+            _lastDirectUiHwnd != IntPtr.Zero &&
+            IsWindowVisible(_lastDirectUiHwnd))
+        {
+            var cachedList = TryFindList(_lastDirectUiHwnd);
+            if (cachedList != null)
+                return (_lastDirectUiHwnd, cachedList);
+        }
+
+        var candidates = new List<IntPtr>();
+        EnumChildWindows(explorerHwnd, (child, _) =>
+        {
+            if (IsWindowVisible(child) && GetWindowClassName(child) == "DirectUIHWND")
+                candidates.Add(child);
+            return true;
+        }, IntPtr.Zero);
+
+        foreach (var dui in candidates)
+        {
+            var list = TryFindList(dui);
+            if (list != null)
+            {
+                _lastExplorerHwnd = explorerHwnd;
+                _lastDirectUiHwnd = dui;
+                return (dui, list);
+            }
+        }
+
+        _lastExplorerHwnd = explorerHwnd;
+        _lastDirectUiHwnd = IntPtr.Zero;
+        return (IntPtr.Zero, null);
+    }
+
+    private static AutomationElement? TryFindList(IntPtr directUiHwnd)
+    {
+        try
+        {
+            var root = AutomationElement.FromHandle(directUiHwnd);
+            if (root == null) return null;
+
+            return root.FindFirst(
+                TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.List));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private string? GetCurrentDirectoryCached(IntPtr explorerHwnd)
+    {
+        string title = GetWindowTitle(explorerHwnd);
+        bool titleChanged = !string.Equals(title, _lastWindowTitle, StringComparison.Ordinal);
+
+        if (!titleChanged &&
+            explorerHwnd == _lastExplorerHwnd &&
+            !string.IsNullOrEmpty(_cachedDir) &&
+            (DateTime.UtcNow - _lastDirCheckUtc).TotalMilliseconds < 400)
+        {
+            return _cachedDir;
+        }
+
+        _lastWindowTitle = title;
+        _lastDirCheckUtc = DateTime.UtcNow;
+        _cachedDir = ResolveExplorerPath(explorerHwnd);
+        return _cachedDir;
+    }
+
+    private static string? ResolveExplorerPath(IntPtr explorerHwnd)
+    {
+        try
+        {
+            string windowTitle = GetWindowTitle(explorerHwnd);
+            var shellType = Type.GetTypeFromProgID("Shell.Application");
+            if (shellType == null) return null;
+
+            dynamic? shell = Activator.CreateInstance(shellType);
+            if (shell == null) return null;
+
+            string? fallbackMatch = null;
+            foreach (var win in shell.Windows())
+            {
+                try
+                {
+                    long hwndVal = (long)win.HWND;
+                    if (new IntPtr(hwndVal) != explorerHwnd)
+                        continue;
+
+                    string? path = win.Document?.Folder?.Self?.Path as string;
+                    if (string.IsNullOrWhiteSpace(path))
+                        continue;
+
+                    fallbackMatch ??= path;
+
+                    // In Win11 multi-tab Explorer, match the tab whose folder name is in the window title
+                    string folderName = win.Document?.Folder?.Self?.Name as string ?? "";
+                    if (!string.IsNullOrEmpty(folderName) &&
+                        windowTitle.Contains(folderName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return path;
+                    }
+                }
+                catch
+                {
+                    // Skip non-filesystem shell windows
+                }
+            }
+
+            return fallbackMatch;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string GetWindowClassName(IntPtr hwnd)
+    {
+        var sb = new StringBuilder(128);
+        GetClassName(hwnd, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    private static string GetWindowTitle(IntPtr hwnd)
+    {
+        var sb = new StringBuilder(256);
+        GetWindowText(hwnd, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    private static bool IsInMenuMode(IntPtr hwnd)
+    {
+        uint tid = GetWindowThreadProcessId(hwnd, out _);
+        if (tid == 0) return false;
+
+        var info = new GUITHREADINFO { cbSize = Marshal.SizeOf<GUITHREADINFO>() };
+        if (!GetGUIThreadInfo(tid, ref info))
+            return false;
+
+        // GUI_INMENUMODE (0x04) | GUI_POPUPMENUMODE (0x10)
+        return (info.flags & 0x14) != 0;
+    }
+
+    private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GUITHREADINFO
+    {
+        public int cbSize;
+        public uint flags;
+        public IntPtr hwndActive;
+        public IntPtr hwndFocus;
+        public IntPtr hwndCapture;
+        public IntPtr hwndMenuOwner;
+        public IntPtr hwndMoveSize;
+        public IntPtr hwndCaret;
+        public RECT rcCaret;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
+
+    private const uint GW_HWNDPREV = 3;
+    private const int GWL_EXSTYLE = -20;
+    private const int WS_EX_TOPMOST = 0x00000008;
+    private const int WS_EX_TRANSPARENT = 0x00000020;
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int WS_EX_LAYERED = 0x00080000;
+    private const uint LWA_ALPHA = 0x02;
+    private const int DWMWA_CLOAKED = 14;
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowTextLength(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint pcrKey, out byte pbAlpha, out uint pdwFlags);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string? lpszClass, string? lpszWindow);
+}

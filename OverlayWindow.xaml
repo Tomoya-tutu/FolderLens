@@ -1,0 +1,13 @@
+<Window x:Class="FolderHintOverlay.OverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        Topmost="True"
+        ResizeMode="NoResize"
+        IsHitTestVisible="False">
+    <Canvas x:Name="OverlayCanvas" ClipToBounds="True" IsHitTestVisible="False" />
+</Window>
