@@ -25,6 +25,13 @@ public enum TagVisualStyle
     MinimalText = 1
 }
 
+public enum PanelThemeMode
+{
+    FollowSystem = 0,
+    Light = 1,
+    Dark = 2
+}
+
 public enum AiPromptStyle
 {
     ConciseOffice = 0,
@@ -38,10 +45,11 @@ public sealed class AppSettings
     public AnalysisTier Tier { get; set; } = AnalysisTier.L1_DeepLocal;
 
     // Appearance
-    public double TagOpacity { get; set; } = 0.78;
+    public double TagOpacity { get; set; } = 0.82;
     public double TagFontSize { get; set; } = 11.2;
     public double TagGapPx { get; set; } = 12.0;
     public TagVisualStyle VisualStyle { get; set; } = TagVisualStyle.SoftPill;
+    public PanelThemeMode PanelTheme { get; set; } = PanelThemeMode.FollowSystem;
 
     // Cache & Change Detection
     public bool AutoReanalyzeOnChange { get; set; } = true;

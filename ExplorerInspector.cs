@@ -9,6 +9,7 @@ namespace FolderHintOverlay;
 public sealed record VisibleFolderItem(
     string Name,
     string? FullPath,
+    double RowLeftPx,
     double TextLeftPx,
     double RowTopPx,
     double RowHeightPx,
@@ -246,6 +247,7 @@ public sealed class ExplorerInspector
                 items.Add(new VisibleFolderItem(
                     name,
                     fullPath,
+                    rowRect.Left,
                     textLeft,
                     rowRect.Top,
                     rowRect.Height,

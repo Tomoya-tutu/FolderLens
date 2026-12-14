@@ -1,3 +1,5 @@
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -31,8 +33,19 @@ public partial class OverlayWindow : Window
         _store = store;
         _explainer = explainer;
         _explainer.HintUpdated += () => _forceRedraw = true;
+        SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
         Loaded += OnLoaded;
-        Closed += (_, _) => _cts.Cancel();
+        Closed += (_, _) =>
+        {
+            SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
+            _cts.Cancel();
+        };
+    }
+
+    private void OnSystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        // Immediately re-sample and redraw Explorer tags the moment Windows switches Light/Dark theme
+        ForceRefreshNow();
     }
 
     public event Action<IntPtr>? HandleReady;
@@ -112,7 +125,10 @@ public partial class OverlayWindow : Window
                     continue;
                 }
 
-                var drawList = new List<(VisibleFolderItem Item, FolderHint Hint)>(snapshot.Items.Count);
+                // Always force real-time per-row pixel luminance sampling (100% independent of Dashboard theme!)
+                bool[] rowIsDark = SampleRowDarkFlags(snapshot.ViewportPx, snapshot.Items);
+
+                var drawList = new List<(VisibleFolderItem Item, FolderHint Hint, bool IsDarkRow)>(snapshot.Items.Count);
                 var sigBuilder = new System.Text.StringBuilder(512);
                 sigBuilder.Append(snapshot.ViewportPx.Left).Append(',')
                           .Append(snapshot.ViewportPx.Top).Append(',')
@@ -128,15 +144,18 @@ public partial class OverlayWindow : Window
                 }
                 sigBuilder.Append('|');
 
-                foreach (var item in snapshot.Items)
+                for (int i = 0; i < snapshot.Items.Count; i++)
                 {
+                    var item = snapshot.Items[i];
                     var hint = _explainer.GetOrRequestHint(item.Name, item.FullPath);
                     if (hint == null) continue;
 
-                    drawList.Add((item, hint));
+                    bool darkRow = i < rowIsDark.Length && rowIsDark[i];
+                    drawList.Add((item, hint, darkRow));
                     sigBuilder.Append(item.Name).Append(':')
                               .Append((int)item.RowTopPx).Append(':')
                               .Append((int)item.NameColumnRightPx).Append(':')
+                              .Append(darkRow ? 'D' : 'L').Append(':')
                               .Append(hint.Text).Append(':')
                               .Append((int)hint.Tone).Append(';');
                 }
@@ -161,10 +180,47 @@ public partial class OverlayWindow : Window
         }
     }
 
+    private static bool[] SampleRowDarkFlags(Rect viewportPx, List<VisibleFolderItem> items)
+    {
+        var flags = new bool[items.Count];
+        if (items.Count == 0) return flags;
+
+        // Single 1px vertical BitBlt at the left margin of the row highlight band
+        // (strictly left of the folder icon and left of our overlay tags)
+        int vpTop = (int)Math.Floor(viewportPx.Top);
+        int vpHeight = Math.Clamp((int)Math.Ceiling(viewportPx.Height), 1, 4096);
+        int sampleX = (int)Math.Round(items[0].RowLeftPx) + 3;
+
+        try
+        {
+            using var strip = new Bitmap(1, vpHeight, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(strip))
+            {
+                g.CopyFromScreen(sampleX, vpTop, 0, 0, new System.Drawing.Size(1, vpHeight), CopyPixelOperation.SourceCopy);
+            }
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                int relY = (int)Math.Round(items[i].RowTopPx + items[i].RowHeightPx * 0.5) - vpTop;
+                relY = Math.Clamp(relY, 0, vpHeight - 1);
+                var c = strip.GetPixel(0, relY);
+                double luma = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B;
+                flags[i] = luma < 140.0;
+            }
+        }
+        catch
+        {
+            bool fallbackDark = IsWindowsAppsDarkTheme();
+            Array.Fill(flags, fallbackDark);
+        }
+
+        return flags;
+    }
+
     private void RenderOverlay(
         IntPtr explorerHwnd,
         Rect viewportPx,
-        List<(VisibleFolderItem Item, FolderHint Hint)> items,
+        List<(VisibleFolderItem Item, FolderHint Hint, bool IsDarkRow)> items,
         List<Rect> occludingRectsPx)
     {
         if (items.Count == 0 || !_store.Settings.Enabled)
@@ -222,9 +278,8 @@ public partial class OverlayWindow : Window
         double tagFontSize = Math.Clamp(s.TagFontSize, 9.0, 14.0);
         double tagGap = Math.Clamp(s.TagGapPx, 4.0, 32.0);
         bool isMinimalText = s.VisualStyle == TagVisualStyle.MinimalText;
-        bool isDarkTheme = IsWindowsAppsDarkTheme();
 
-        foreach (var (item, hint) in items)
+        foreach (var (item, hint, isDarkRow) in items)
         {
             double textLeftDip = item.TextLeftPx / scale;
             double rowTopDip = item.RowTopPx / scale;
@@ -241,7 +296,7 @@ public partial class OverlayWindow : Window
             if (availableWidth < 48)
                 continue;
 
-            var (bgBrush, fgBrush) = GetToneBrushes(hint.Tone, isDarkTheme);
+            var (bgBrush, fgBrush) = GetToneBrushes(hint.Tone, isDarkRow);
 
             var tb = new TextBlock
             {
@@ -296,7 +351,7 @@ public partial class OverlayWindow : Window
         return ft.WidthIncludingTrailingWhitespace;
     }
 
-    private static bool IsWindowsAppsDarkTheme()
+    public static bool IsWindowsAppsDarkTheme()
     {
         try
         {
@@ -308,50 +363,54 @@ public partial class OverlayWindow : Window
         return false;
     }
 
-    private static (System.Windows.Media.Brush Bg, System.Windows.Media.Brush Fg) GetToneBrushes(HintTone tone, bool darkTheme)
+    private static (System.Windows.Media.Brush Bg, System.Windows.Media.Brush Fg) GetToneBrushes(HintTone tone, bool darkBg)
     {
-        if (darkTheme)
+        if (darkBg)
         {
             return tone switch
             {
                 HintTone.CacheWarning => (
-                    new SolidColorBrush(System.Windows.Media.Color.FromArgb(44, 245, 158, 11)),
-                    new SolidColorBrush(System.Windows.Media.Color.FromRgb(252, 211, 77))),
+                    new SolidColorBrush(System.Windows.Media.Color.FromArgb(52, 245, 158, 11)),
+                    new SolidColorBrush(System.Windows.Media.Color.FromRgb(253, 224, 71))),
                 HintTone.Personal => (
-                    new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 96, 165, 250)),
-                    new SolidColorBrush(System.Windows.Media.Color.FromRgb(147, 197, 253))),
+                    new SolidColorBrush(System.Windows.Media.Color.FromArgb(48, 96, 165, 250)),
+                    new SolidColorBrush(System.Windows.Media.Color.FromRgb(191, 219, 254))),
                 HintTone.Protected => (
-                    new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 168, 85, 247)),
-                    new SolidColorBrush(System.Windows.Media.Color.FromRgb(216, 180, 254))),
+                    new SolidColorBrush(System.Windows.Media.Color.FromArgb(48, 168, 85, 247)),
+                    new SolidColorBrush(System.Windows.Media.Color.FromRgb(233, 213, 255))),
+                HintTone.GameOrApp => (
+                    new SolidColorBrush(System.Windows.Media.Color.FromArgb(42, 148, 163, 184)),
+                    new SolidColorBrush(System.Windows.Media.Color.FromRgb(226, 232, 240))),
                 _ => (
-                    new SolidColorBrush(System.Windows.Media.Color.FromArgb(34, 203, 213, 225)),
-                    new SolidColorBrush(System.Windows.Media.Color.FromRgb(203, 213, 225)))
+                    new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 148, 163, 184)),
+                    new SolidColorBrush(System.Windows.Media.Color.FromRgb(226, 232, 240)))
             };
         }
 
+        // Crisp high-readability palette for light/white list backgrounds
         return tone switch
         {
             HintTone.CacheWarning => (
-                new SolidColorBrush(System.Windows.Media.Color.FromArgb(26, 217, 119, 6)),
+                new SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 217, 119, 6)),
                 new SolidColorBrush(System.Windows.Media.Color.FromRgb(146, 64, 14))),
             HintTone.Personal => (
-                new SolidColorBrush(System.Windows.Media.Color.FromArgb(22, 37, 99, 235)),
-                new SolidColorBrush(System.Windows.Media.Color.FromRgb(55, 85, 140))),
+                new SolidColorBrush(System.Windows.Media.Color.FromArgb(26, 37, 99, 235)),
+                new SolidColorBrush(System.Windows.Media.Color.FromRgb(30, 64, 175))),
             HintTone.Protected => (
-                new SolidColorBrush(System.Windows.Media.Color.FromArgb(22, 126, 34, 206)),
+                new SolidColorBrush(System.Windows.Media.Color.FromArgb(26, 126, 34, 206)),
                 new SolidColorBrush(System.Windows.Media.Color.FromRgb(107, 33, 168))),
             HintTone.GameOrApp => (
-                new SolidColorBrush(System.Windows.Media.Color.FromArgb(20, 107, 114, 128)),
-                new SolidColorBrush(System.Windows.Media.Color.FromRgb(75, 85, 99))),
+                new SolidColorBrush(System.Windows.Media.Color.FromArgb(24, 71, 85, 105)),
+                new SolidColorBrush(System.Windows.Media.Color.FromRgb(51, 65, 85))),
             HintTone.System => (
+                new SolidColorBrush(System.Windows.Media.Color.FromArgb(22, 100, 116, 139)),
+                new SolidColorBrush(System.Windows.Media.Color.FromRgb(71, 85, 105))),
+            HintTone.Empty => (
                 new SolidColorBrush(System.Windows.Media.Color.FromArgb(20, 100, 116, 139)),
                 new SolidColorBrush(System.Windows.Media.Color.FromRgb(100, 116, 139))),
-            HintTone.Empty => (
-                new SolidColorBrush(System.Windows.Media.Color.FromArgb(16, 148, 163, 184)),
-                new SolidColorBrush(System.Windows.Media.Color.FromRgb(120, 130, 145))),
             _ => (
-                new SolidColorBrush(System.Windows.Media.Color.FromArgb(18, 100, 116, 139)),
-                new SolidColorBrush(System.Windows.Media.Color.FromRgb(85, 95, 110)))
+                new SolidColorBrush(System.Windows.Media.Color.FromArgb(22, 71, 85, 105)),
+                new SolidColorBrush(System.Windows.Media.Color.FromRgb(55, 65, 81)))
         };
     }
 

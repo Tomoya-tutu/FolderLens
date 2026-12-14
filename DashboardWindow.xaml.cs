@@ -1,9 +1,12 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
+using Microsoft.Win32;
 
 namespace FolderHintOverlay;
 
@@ -47,8 +50,17 @@ public partial class DashboardWindow : Window
                 Dispatcher.BeginInvoke(RefreshCacheGrid);
         };
 
+        SourceInitialized += (_, _) => ApplyPanelTheme();
+        SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
+        Closed += (_, _) => SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
         LoadSettingsIntoUi();
         RefreshCacheGrid();
+    }
+
+    private void OnSystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+    {
+        if (_store.Settings.PanelTheme == PanelThemeMode.FollowSystem)
+            Dispatcher.BeginInvoke(ApplyPanelTheme);
     }
 
     public void ForceClose()
@@ -88,7 +100,11 @@ public partial class DashboardWindow : Window
 
         RbStylePill.IsChecked = s.VisualStyle == TagVisualStyle.SoftPill;
         RbStyleText.IsChecked = s.VisualStyle == TagVisualStyle.MinimalText;
+        RbPanelAuto.IsChecked = s.PanelTheme == PanelThemeMode.FollowSystem;
+        RbPanelLight.IsChecked = s.PanelTheme == PanelThemeMode.Light;
+        RbPanelDark.IsChecked = s.PanelTheme == PanelThemeMode.Dark;
         ChkAutoStart.IsChecked = StartupManager.IsEnabled();
+        ApplyPanelTheme();
 
         TxtLocalUrl.Text = s.LocalAiBaseUrl;
         TxtLocalKey.Text = s.LocalAiApiKey;
@@ -147,6 +163,110 @@ public partial class DashboardWindow : Window
             ToggleEnableBtn.Content = "恢复显示";
         }
     }
+
+    private void PanelThemeRadio_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_isLoadingUi) return;
+        var mode = RbPanelDark.IsChecked == true ? PanelThemeMode.Dark
+            : RbPanelLight.IsChecked == true ? PanelThemeMode.Light
+            : PanelThemeMode.FollowSystem;
+
+        _store.Settings.PanelTheme = mode;
+        _store.SaveSettings();
+        ApplyPanelTheme();
+        UpdateHeaderStatus();
+    }
+
+    public void ApplyPanelTheme()
+    {
+        bool useDark = _store.Settings.PanelTheme switch
+        {
+            PanelThemeMode.Dark => true,
+            PanelThemeMode.Light => false,
+            _ => OverlayWindow.IsWindowsAppsDarkTheme()
+        };
+
+        void SetBrush(string key, byte r, byte g, byte b, byte a = 255)
+            => Resources[key] = new SolidColorBrush(System.Windows.Media.Color.FromArgb(a, r, g, b));
+
+        if (useDark)
+        {
+            SetBrush("WinBg", 17, 22, 34);
+            SetBrush("CardBg", 26, 34, 51);
+            SetBrush("CardBorder", 44, 54, 77);
+            SetBrush("SubCardBg", 20, 27, 41);
+            SetBrush("TextPrimary", 241, 245, 249);
+            SetBrush("TextSecondary", 203, 213, 225);
+            SetBrush("TextMuted", 148, 163, 184);
+            SetBrush("InputBg", 15, 23, 42);
+            SetBrush("InputBorder", 55, 65, 81);
+            SetBrush("NeutralBtnBg", 35, 45, 66);
+            SetBrush("NeutralBtnHover", 46, 59, 86);
+            SetBrush("SoftBtnBg", 30, 41, 73);
+            SetBrush("SoftBtnHover", 39, 55, 97);
+            SetBrush("SoftBtnFg", 147, 197, 253);
+            SetBrush("SoftBtnBorder", 46, 66, 114);
+            SetBrush("TierCardBg", 22, 29, 44);
+            SetBrush("TierCardSelectedBg", 27, 42, 74);
+            SetBrush("TabActiveBg", 26, 34, 51);
+            SetBrush("GridLineBrush", 35, 45, 66);
+            SetBrush("CreditBannerBg", 76, 29, 149, 165);
+            SetBrush("CreditBannerBorder", 124, 58, 237);
+            SetBrush("CreditBannerFg", 233, 213, 255);
+            SetBrush("LinkFg", 96, 165, 250);
+
+            var wm = new LinearGradientBrush { StartPoint = new System.Windows.Point(0, 0), EndPoint = new System.Windows.Point(1, 0) };
+            wm.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(232, 26, 34, 51), 0.0));
+            wm.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(204, 26, 34, 51), 0.52));
+            wm.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(42, 26, 34, 51), 1.0));
+            Resources["WatermarkCardBg"] = wm;
+        }
+        else
+        {
+            SetBrush("WinBg", 243, 245, 249);
+            SetBrush("CardBg", 255, 255, 255);
+            SetBrush("CardBorder", 229, 231, 235);
+            SetBrush("SubCardBg", 249, 250, 251);
+            SetBrush("TextPrimary", 17, 24, 39);
+            SetBrush("TextSecondary", 55, 65, 81);
+            SetBrush("TextMuted", 107, 114, 128);
+            SetBrush("InputBg", 255, 255, 255);
+            SetBrush("InputBorder", 209, 213, 219);
+            SetBrush("NeutralBtnBg", 249, 250, 251);
+            SetBrush("NeutralBtnHover", 243, 244, 246);
+            SetBrush("SoftBtnBg", 238, 242, 255);
+            SetBrush("SoftBtnHover", 219, 234, 254);
+            SetBrush("SoftBtnFg", 30, 64, 175);
+            SetBrush("SoftBtnBorder", 219, 234, 254);
+            SetBrush("TierCardBg", 250, 250, 250);
+            SetBrush("TierCardSelectedBg", 239, 246, 255);
+            SetBrush("TabActiveBg", 255, 255, 255);
+            SetBrush("GridLineBrush", 243, 244, 246);
+            SetBrush("CreditBannerBg", 237, 233, 254, 204);
+            SetBrush("CreditBannerBorder", 196, 181, 253);
+            SetBrush("CreditBannerFg", 91, 33, 182);
+            SetBrush("LinkFg", 37, 99, 235);
+
+            var wm = new LinearGradientBrush { StartPoint = new System.Windows.Point(0, 0), EndPoint = new System.Windows.Point(1, 0) };
+            wm.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(224, 255, 255, 255), 0.0));
+            wm.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(204, 255, 255, 255), 0.52));
+            wm.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(40, 255, 255, 255), 1.0));
+            Resources["WatermarkCardBg"] = wm;
+        }
+
+        // Apply native Windows 10/11 dark or light title bar
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            int darkVal = useDark ? 1 : 0;
+            // Attribute 20 (Win10 20H1+ / Win11), fallback 19 (older Win10)
+            if (DwmSetWindowAttribute(hwnd, 20, ref darkVal, sizeof(int)) != 0)
+                DwmSetWindowAttribute(hwnd, 19, ref darkVal, sizeof(int));
+        }
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
     public void SyncAutoStartCheckbox()
     {
@@ -311,6 +431,7 @@ public partial class DashboardWindow : Window
 
         s.ReadDocSnippetsInL1 = ChkReadSnippetsL1.IsChecked == true;
         s.VisualStyle = RbStyleText.IsChecked == true ? TagVisualStyle.MinimalText : TagVisualStyle.SoftPill;
+
         s.BlacklistMode = RbBlacklistHide.IsChecked == true ? BlacklistAction.HideTag : BlacklistAction.ShowGenericMask;
         s.EnablePrivacySanitizer = ChkCloudSanitize.IsChecked == true;
         s.AutoReanalyzeOnChange = ChkAutoReanalyzeOnChange.IsChecked == true;
