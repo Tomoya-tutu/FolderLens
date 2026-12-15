@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using WinForms = System.Windows.Forms;
 
@@ -25,6 +26,10 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // Enforce Per-Monitor V2 DPI awareness before any WPF/WinForms window is created
+        // (prevents 1.0x vs 1.5x coordinate offset when launched early via Windows auto-start)
+        try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
+
         // Single-instance check: if already running, wake existing dashboard and exit
         _singleInstanceMutex = new Mutex(true, MutexName, out bool createdNew);
         if (!createdNew)
@@ -218,4 +223,7 @@ public partial class App : System.Windows.Application
         _singleInstanceMutex?.Dispose();
         base.OnExit(e);
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 }

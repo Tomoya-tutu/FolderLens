@@ -34,10 +34,12 @@ public partial class OverlayWindow : Window
         _explainer = explainer;
         _explainer.HintUpdated += () => _forceRedraw = true;
         SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         Loaded += OnLoaded;
         Closed += (_, _) =>
         {
             SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             _cts.Cancel();
         };
     }
@@ -45,6 +47,12 @@ public partial class OverlayWindow : Window
     private void OnSystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
     {
         // Immediately re-sample and redraw Explorer tags the moment Windows switches Light/Dark theme
+        ForceRefreshNow();
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        // Re-align overlay immediately when display resolution/scaling settles after boot or monitor switch
         ForceRefreshNow();
     }
 
@@ -230,18 +238,39 @@ public partial class OverlayWindow : Window
             return;
         }
 
-        uint winDpi = GetDpiForWindow(explorerHwnd);
-        double scale = winDpi >= 96 ? winDpi / 96.0 : (PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice.M11 ?? 1.0);
+        if (Visibility != Visibility.Visible)
+            Visibility = Visibility.Visible;
 
-        double vpLeftDip = viewportPx.Left / scale;
-        double vpTopDip = viewportPx.Top / scale;
-        double vpWidthDip = viewportPx.Width / scale;
-        double vpHeightDip = viewportPx.Height / scale;
+        // Position overlay in EXACT physical screen pixels via Win32 SetWindowPos so
+        // early-boot DPI mismatch or mixed-DPI multi-monitor setups can NEVER shift the overlay!
+        int pxLeft = (int)Math.Round(viewportPx.Left);
+        int pxTop = (int)Math.Round(viewportPx.Top);
+        int pxWidth = Math.Max(1, (int)Math.Round(viewportPx.Width));
+        int pxHeight = Math.Max(1, (int)Math.Round(viewportPx.Height));
 
-        Left = vpLeftDip;
-        Top = vpTopDip;
-        Width = Math.Max(1, vpWidthDip);
-        Height = Math.Max(1, vpHeightDip);
+        if (_overlayHwnd != IntPtr.Zero)
+        {
+            SetWindowPos(
+                _overlayHwnd,
+                IntPtr.Zero,
+                pxLeft,
+                pxTop,
+                pxWidth,
+                pxHeight,
+                SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+
+        // Convert physical pixel offsets into THIS overlay window's own live WPF DIP coordinate space
+        var m = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice;
+        double scaleX = (m.HasValue && m.Value.M11 > 0.1) ? m.Value.M11 : 1.0;
+        double scaleY = (m.HasValue && m.Value.M22 > 0.1) ? m.Value.M22 : 1.0;
+
+        uint explorerDpi = GetDpiForWindow(explorerHwnd);
+        double explorerScale = explorerDpi >= 96 ? explorerDpi / 96.0 : scaleX;
+        double fontRatio = explorerScale / scaleX;
+
+        double canvasWidthDip = pxWidth / scaleX;
+        double canvasHeightDip = pxHeight / scaleY;
 
         // Punch out exact rectangles of any native tooltips / menus / topmost windows covering Explorer
         if (occludingRectsPx.Count == 0)
@@ -250,14 +279,14 @@ public partial class OverlayWindow : Window
         }
         else
         {
-            Geometry clipGeom = new RectangleGeometry(new Rect(0, 0, Width, Height));
+            Geometry clipGeom = new RectangleGeometry(new Rect(0, 0, canvasWidthDip, canvasHeightDip));
             foreach (var occPx in occludingRectsPx)
             {
                 var localRect = new Rect(
-                    (occPx.Left / scale) - vpLeftDip,
-                    (occPx.Top / scale) - vpTopDip,
-                    occPx.Width / scale,
-                    occPx.Height / scale);
+                    (occPx.Left - pxLeft) / scaleX,
+                    (occPx.Top - pxTop) / scaleY,
+                    occPx.Width / scaleX,
+                    occPx.Height / scaleY);
 
                 clipGeom = new CombinedGeometry(
                     GeometryCombineMode.Exclude,
@@ -268,32 +297,29 @@ public partial class OverlayWindow : Window
             OverlayCanvas.Clip = clipGeom;
         }
 
-        if (Visibility != Visibility.Visible)
-            Visibility = Visibility.Visible;
-
         OverlayCanvas.Children.Clear();
 
         var s = _store.Settings;
         double tagOpacity = Math.Clamp(s.TagOpacity, 0.25, 1.0);
-        double tagFontSize = Math.Clamp(s.TagFontSize, 9.0, 14.0);
-        double tagGap = Math.Clamp(s.TagGapPx, 4.0, 32.0);
+        double tagFontSize = Math.Clamp(s.TagFontSize, 9.0, 14.0) * fontRatio;
+        double tagGap = Math.Clamp(s.TagGapPx, 4.0, 32.0) * fontRatio;
         bool isMinimalText = s.VisualStyle == TagVisualStyle.MinimalText;
 
         foreach (var (item, hint, isDarkRow) in items)
         {
-            double textLeftDip = item.TextLeftPx / scale;
-            double rowTopDip = item.RowTopPx / scale;
-            double rowHeightDip = item.RowHeightPx / scale;
-            double nameColRightDip = item.NameColumnRightPx / scale;
+            double textLeftLocal = (item.TextLeftPx - pxLeft) / scaleX;
+            double rowTopLocal = (item.RowTopPx - pxTop) / scaleY;
+            double rowHeightLocal = item.RowHeightPx / scaleY;
+            double nameColRightLocal = (item.NameColumnRightPx - pxLeft) / scaleX;
 
-            double nameWidthDip = MeasureTextWidth(item.Name, 12.0, scale);
+            double nameWidthDip = MeasureTextWidth(item.Name, 12.0 * fontRatio, scaleX);
 
-            double tagLeftLocal = (textLeftDip - vpLeftDip) + nameWidthDip + tagGap;
-            double maxRightLocal = (nameColRightDip - vpLeftDip) - 8.0;
+            double tagLeftLocal = textLeftLocal + nameWidthDip + tagGap;
+            double maxRightLocal = nameColRightLocal - (8.0 * fontRatio);
             double availableWidth = maxRightLocal - tagLeftLocal;
 
             // Skip inline tag if folder name is too long (avoid colliding with Modified Date column)
-            if (availableWidth < 48)
+            if (availableWidth < 48 * fontRatio)
                 continue;
 
             var (bgBrush, fgBrush) = GetToneBrushes(hint.Tone, isDarkRow);
@@ -327,9 +353,9 @@ public partial class OverlayWindow : Window
                 };
             }
 
-            element.Measure(new System.Windows.Size(Math.Max(1, availableWidth), Math.Max(1, rowHeightDip)));
+            element.Measure(new System.Windows.Size(Math.Max(1, availableWidth), Math.Max(1, rowHeightLocal)));
             double elHeight = element.DesiredSize.Height;
-            double topLocal = (rowTopDip - vpTopDip) + Math.Max(0, (rowHeightDip - elHeight) / 2.0);
+            double topLocal = rowTopLocal + Math.Max(0, (rowHeightLocal - elHeight) / 2.0);
 
             Canvas.SetLeft(element, tagLeftLocal);
             Canvas.SetTop(element, topLocal);
@@ -418,6 +444,8 @@ public partial class OverlayWindow : Window
     private const int WS_EX_TRANSPARENT = 0x00000020;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hwnd);
@@ -427,4 +455,8 @@ public partial class OverlayWindow : Window
 
     [DllImport("user32.dll")]
     private static extern int SetWindowLong(IntPtr hwnd, int index, int newStyle);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(
+        IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 }
