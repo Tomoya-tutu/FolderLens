@@ -45,7 +45,10 @@ public sealed class ExplorerInspector
         if (fg == IntPtr.Zero || IsIconic(fg))
             return null;
 
-        if (!string.Equals(GetWindowClassName(fg), "CabinetWClass", StringComparison.Ordinal))
+        string cls = GetWindowClassName(fg);
+        bool isExplorer = string.Equals(cls, "CabinetWClass", StringComparison.Ordinal);
+        bool isFileDialog = string.Equals(cls, "#32770", StringComparison.Ordinal);
+        if (!isExplorer && !isFileDialog)
             return null;
 
         // Hide cleanly while a right-click context menu or popup menu is open
@@ -121,7 +124,9 @@ public sealed class ExplorerInspector
         if (viewport.Height < 10)
             return null;
 
-        string? currentDir = GetCurrentDirectoryCached(fg);
+        string? currentDir = isFileDialog
+            ? ResolveFileDialogPath(fg)
+            : GetCurrentDirectoryCached(fg);
 
         var items = new List<VisibleFolderItem>();
 
@@ -390,6 +395,56 @@ public sealed class ExplorerInspector
         {
             return null;
         }
+    }
+
+    private string? ResolveFileDialogPath(IntPtr dialogHwnd)
+    {
+        // Common File/Folder dialogs (#32770) expose the current path in:
+        // Breadcrumb Parent -> ToolbarWindow32 text, e.g. "地址: H:\Endfield_Extract" or "Address: H:\..."
+        string? rawAddr = null;
+
+        EnumChildWindows(dialogHwnd, (child, _) =>
+        {
+            if (!IsWindowVisible(child)) return true;
+            if (GetWindowClassName(child) == "ToolbarWindow32")
+            {
+                string txt = GetWindowTitle(child);
+                if (txt.StartsWith("地址:", StringComparison.Ordinal) ||
+                    txt.StartsWith("地址：", StringComparison.Ordinal) ||
+                    txt.StartsWith("Address:", StringComparison.OrdinalIgnoreCase))
+                {
+                    rawAddr = txt;
+                    return false;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+
+        if (string.IsNullOrWhiteSpace(rawAddr))
+            return null;
+
+        int colonIdx = rawAddr.IndexOfAny([':', '：']);
+        if (colonIdx < 0 || colonIdx + 1 >= rawAddr.Length)
+            return null;
+
+        string pathPart = rawAddr[(colonIdx + 1)..].Trim();
+        if (string.IsNullOrEmpty(pathPart))
+            return null;
+
+        if (Directory.Exists(pathPart))
+            return pathPart;
+
+        // Map localized well-known shell folder display names in the address bar
+        return pathPart switch
+        {
+            "桌面" or "Desktop" => Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
+            "文档" or "Documents" => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "图片" or "Pictures" => Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            "视频" or "Videos" => Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+            "音乐" or "Music" => Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
+            "下载" or "Downloads" => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+            _ => null
+        };
     }
 
     private string? GetCurrentDirectoryCached(IntPtr explorerHwnd)
