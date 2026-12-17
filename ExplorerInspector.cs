@@ -276,7 +276,7 @@ public sealed class ExplorerInspector
         int safety = 0;
         double vpArea = Math.Max(1.0, viewport.Width * viewport.Height);
 
-        while (cur != IntPtr.Zero && safety++ < 150)
+        while (cur != IntPtr.Zero && safety++ < 400)
         {
             if (cur != ignoreOverlayHwnd && IsWindowVisible(cur) && !IsIconic(cur) && !IsWindowCloaked(cur))
             {
@@ -287,16 +287,29 @@ public sealed class ExplorerInspector
                     cls.Equals("ComboLBox", StringComparison.OrdinalIgnoreCase) ||
                     cls.Equals("Auto-Suggest Dropdown", StringComparison.OrdinalIgnoreCase) ||
                     cls.Equals("Xaml_WindowedPopupClass", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("Microsoft.UI.Content.PopupWindowSiteBridge", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("XamlExplorerHostIslandWindow", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("PopupHost", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("Windows.UI.Core.CoreWindow", StringComparison.OrdinalIgnoreCase) ||
                     cls.Equals("DropDown", StringComparison.OrdinalIgnoreCase);
+
+                bool isIgnoredHelper =
+                    cls.Equals("IME", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("WorkerW", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("_SearchEditBoxFakeWindow", StringComparison.OrdinalIgnoreCase);
 
                 int exStyle = GetWindowLong(cur, GWL_EXSTYLE);
                 bool isTopmost = (exStyle & WS_EX_TOPMOST) != 0;
                 bool isClickThrough = (exStyle & WS_EX_TRANSPARENT) != 0;
                 bool hasTitle = GetWindowTextLength(cur) > 0;
+                bool isOwnedByExplorer = GetWindow(cur, GW_OWNER) == explorerHwnd;
 
-                // Only clip known Explorer popups/tooltips OR real titled topmost windows
-                // (never clip nameless hidden Win10 IME / system helper windows!)
-                if (isKnownPopup || (isTopmost && !isClickThrough && hasTitle))
+                // Clip known Explorer/WinUI3 popups & menus, visible non-click-through windows owned by
+                // this Explorer window (e.g. Win11 XAML flyouts/context menus), or real titled topmost windows
+                // (never clip nameless hidden Win10/11 IME or system helper windows!)
+                if (isKnownPopup ||
+                    (isOwnedByExplorer && !isClickThrough && !isIgnoredHelper) ||
+                    (isTopmost && !isClickThrough && hasTitle))
                 {
                     if (GetWindowRect(cur, out var r))
                     {
@@ -304,7 +317,7 @@ public sealed class ExplorerInspector
                         double h = r.Bottom - r.Top;
                         if (w > 8 && h > 8)
                         {
-                            double pad = isKnownPopup ? 2.0 : 0.0;
+                            double pad = (isKnownPopup || isOwnedByExplorer) ? 2.0 : 0.0;
                             var ocRect = new Rect(r.Left - pad, r.Top - pad, w + pad * 2, h + pad * 2);
                             if (ocRect.IntersectsWith(viewport))
                             {
@@ -567,6 +580,7 @@ public sealed class ExplorerInspector
     private static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
 
     private const uint GW_HWNDPREV = 3;
+    private const uint GW_OWNER = 4;
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TOPMOST = 0x00000008;
     private const int WS_EX_TRANSPARENT = 0x00000020;
