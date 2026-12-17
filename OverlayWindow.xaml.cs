@@ -265,10 +265,6 @@ public partial class OverlayWindow : Window
         double scaleX = (m.HasValue && m.Value.M11 > 0.1) ? m.Value.M11 : 1.0;
         double scaleY = (m.HasValue && m.Value.M22 > 0.1) ? m.Value.M22 : 1.0;
 
-        uint explorerDpi = GetDpiForWindow(explorerHwnd);
-        double explorerScale = explorerDpi >= 96 ? explorerDpi / 96.0 : scaleX;
-        double fontRatio = explorerScale / scaleX;
-
         double canvasWidthDip = pxWidth / scaleX;
         double canvasHeightDip = pxHeight / scaleY;
 
@@ -301,8 +297,8 @@ public partial class OverlayWindow : Window
 
         var s = _store.Settings;
         double tagOpacity = Math.Clamp(s.TagOpacity, 0.25, 1.0);
-        double tagFontSize = Math.Clamp(s.TagFontSize, 9.0, 14.0) * fontRatio;
-        double tagGap = Math.Clamp(s.TagGapPx, 4.0, 32.0) * fontRatio;
+        double desiredFontSize = Math.Clamp(s.TagFontSize, 9.0, 14.0);
+        double tagGap = Math.Clamp(s.TagGapPx, 4.0, 32.0);
         bool isMinimalText = s.VisualStyle == TagVisualStyle.MinimalText;
 
         foreach (var (item, hint, isDarkRow) in items)
@@ -312,14 +308,19 @@ public partial class OverlayWindow : Window
             double rowHeightLocal = item.RowHeightPx / scaleY;
             double nameColRightLocal = (item.NameColumnRightPx - pxLeft) / scaleX;
 
-            double nameWidthDip = MeasureTextWidth(item.Name, 12.0 * fontRatio, scaleX);
+            // Clamp font size to row height so text can NEVER become oversized on any DPI/monitor
+            double maxSafeFont = Math.Max(8.5, rowHeightLocal * 0.46);
+            double tagFontSize = Math.Min(desiredFontSize, maxSafeFont);
+            double explorerNameFontSize = Math.Min(12.0, Math.Max(9.0, rowHeightLocal * 0.48));
+
+            double nameWidthDip = MeasureTextWidth(item.Name, explorerNameFontSize, scaleX);
 
             double tagLeftLocal = textLeftLocal + nameWidthDip + tagGap;
-            double maxRightLocal = nameColRightLocal - (8.0 * fontRatio);
+            double maxRightLocal = nameColRightLocal - 8.0;
             double availableWidth = maxRightLocal - tagLeftLocal;
 
             // Skip inline tag if folder name is too long (avoid colliding with Modified Date column)
-            if (availableWidth < 48 * fontRatio)
+            if (availableWidth < 48)
                 continue;
 
             var (bgBrush, fgBrush) = GetToneBrushes(hint.Tone, isDarkRow);
