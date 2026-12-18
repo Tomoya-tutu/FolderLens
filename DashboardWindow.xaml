@@ -439,7 +439,7 @@
                                     </WrapPanel>
                                 </Grid>
 
-                                <TextBlock Text="文件与文件夹的显示模式相互独立设置，保留原扩展名。文件夹开启翻译后，原有说明标签仍会显示在译文/原名之后。覆盖层全程点击穿透，右键菜单、悬停提示、重命名输入框等会自动避让，不影响正常打开/拖动/改名。翻译使用当前档位的 AI 模型（L0/L1 时自动选用已配置的本地或云端模型），结果本地缓存。" Foreground="{DynamicResource TextMuted}" FontSize="11.5" TextWrapping="Wrap"/>
+                                <TextBlock Text="文件与文件夹的显示模式相互独立设置，保留原扩展名。文件夹在「同款后缀标签」模式下先显示译文再显示原有说明标签；在「替代显示」模式下只显示中文译名，不再追加说明标签。覆盖层全程点击穿透，右键菜单、悬停提示、重命名输入框等会自动避让，不影响正常打开/拖动/改名。翻译使用当前档位的 AI 模型（L0/L1 时自动选用已配置的本地或云端模型），结果本地缓存。" Foreground="{DynamicResource TextMuted}" FontSize="11.5" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
 

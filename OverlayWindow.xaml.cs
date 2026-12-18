@@ -299,10 +299,19 @@ public partial class OverlayWindow : Window
 
                     if (item.IsFolder)
                     {
-                        hint = _explainer.GetOrRequestHint(item.Name, item.FullPath);
-                        if (folderTranslateMode != FileNameTranslateMode.Off)
+                        if (folderTranslateMode == FileNameTranslateMode.Replace)
+                        {
+                            // 与文件替代模式一致：只显示译名，不再追加说明标签
                             translation = _explainer.Translator.GetTranslation(item.Name, item.FullPath, isFolder: true);
-                        if (hint == null && string.IsNullOrEmpty(translation)) continue;
+                            if (string.IsNullOrEmpty(translation)) continue;
+                        }
+                        else
+                        {
+                            hint = _explainer.GetOrRequestHint(item.Name, item.FullPath);
+                            if (folderTranslateMode != FileNameTranslateMode.Off)
+                                translation = _explainer.Translator.GetTranslation(item.Name, item.FullPath, isFolder: true);
+                            if (hint == null && string.IsNullOrEmpty(translation)) continue;
+                        }
                     }
                     else
                     {
