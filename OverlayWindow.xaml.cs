@@ -449,7 +449,22 @@ public partial class OverlayWindow : Window
         double textLeftLocal, double rowTopLocal, double rowHeightLocal, double nameColRightLocal,
         double fontSize)
     {
-        string ext = Path.GetExtension(item.Name);
+        string ext = "";
+        if (!string.IsNullOrEmpty(item.FullPath))
+        {
+            try
+            {
+                string actual = Path.GetFileName(item.FullPath);
+                // 只有当资源管理器确实显示了扩展名时才把扩展名拼回去
+                if (actual.Equals(item.Name, StringComparison.OrdinalIgnoreCase))
+                    ext = Path.GetExtension(actual);
+            }
+            catch { }
+        }
+        else
+        {
+            ext = Path.GetExtension(item.Name);
+        }
         string display = translation + ext;
 
         // Inset 1px vertically so Explorer's row borders/highlight edges stay intact

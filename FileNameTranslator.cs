@@ -33,7 +33,7 @@ public sealed class FileNameTranslator : IDisposable
         if (_store.Settings.FileNameTranslateMode == FileNameTranslateMode.Off)
             return null;
 
-        string? baseName = ExtractBaseName(fileName);
+        string? baseName = ResolveBaseName(fileName, fullPath);
         if (string.IsNullOrWhiteSpace(baseName))
             return null;
 
@@ -165,6 +165,28 @@ public sealed class FileNameTranslator : IDisposable
         if (cloudReady) return true;
         if (!string.IsNullOrWhiteSpace(s.LocalAiBaseUrl)) return false; // 本地未填模型名时尝试自动拉取
         return null;
+    }
+
+    private static string? ResolveBaseName(string fileName, string? fullPath)
+    {
+        string displayName = (fileName ?? "").Trim();
+        if (displayName.Length == 0) return null;
+
+        if (!string.IsNullOrWhiteSpace(fullPath))
+        {
+            try
+            {
+                string actual = Path.GetFileName(fullPath);
+                if (actual.Equals(displayName, StringComparison.OrdinalIgnoreCase))
+                    return ExtractBaseName(actual);
+
+                // 资源管理器隐藏了扩展名：UIA 显示名本身就是主名，名字里的点不是扩展名
+                return displayName;
+            }
+            catch { }
+        }
+
+        return ExtractBaseName(displayName);
     }
 
     private static string? ExtractBaseName(string fileName)

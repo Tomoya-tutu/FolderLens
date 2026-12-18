@@ -59,7 +59,7 @@ public sealed class AppSettings
     public PanelThemeMode PanelTheme { get; set; } = PanelThemeMode.FollowSystem;
 
     // 文件名称翻译显示模式（仅对文件生效，不改名、不移动原文件）
-    public FileNameTranslateMode FileNameTranslateMode { get; set; } = FileNameTranslateMode.Off;
+    public FileNameTranslateMode FileNameTranslateMode { get; set; } = FileNameTranslateMode.Suffix;
 
     // Cache & Change Detection
     public bool AutoReanalyzeOnChange { get; set; } = true;

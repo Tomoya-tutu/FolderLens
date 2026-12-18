@@ -31,6 +31,12 @@ public sealed class ExplorerInspector
     private string? _cachedDir;
     private DateTime _lastDirCheckUtc = DateTime.MinValue;
 
+    // 目录内容快照缓存：兼容资源管理器“隐藏已知文件扩展名”时 UIA 名字缺少 .xxx 的情况
+    private Dictionary<string, (string FullPath, bool IsFolder)> _dirLookupExact = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, (string FullPath, bool IsFolder)> _dirLookupByDisplay = new(StringComparer.OrdinalIgnoreCase);
+    private string? _dirLookupFor;
+    private DateTime _dirLookupUtc = DateTime.MinValue;
+
     public void ResetHandles()
     {
         _lastExplorerHwnd = IntPtr.Zero;
@@ -38,6 +44,67 @@ public sealed class ExplorerInspector
         _lastWindowTitle = "";
         _cachedDir = null;
         _lastDirCheckUtc = DateTime.MinValue;
+        _dirLookupFor = null;
+        _dirLookupUtc = DateTime.MinValue;
+    }
+
+    private (string FullPath, bool IsFolder)? LookupDirectoryEntry(string dir, string displayName)
+    {
+        var now = DateTime.UtcNow;
+        if (!string.Equals(_dirLookupFor, dir, StringComparison.OrdinalIgnoreCase) ||
+            (now - _dirLookupUtc).TotalSeconds > 3.0)
+        {
+            RefreshDirectoryLookup(dir, now);
+        }
+
+        if (_dirLookupExact.TryGetValue(displayName, out var exact))
+            return exact;
+        if (_dirLookupByDisplay.TryGetValue(displayName, out var byDisplay))
+            return byDisplay;
+
+        // 刚新建的文件可能还没进缓存，直接再探测一次
+        var candidate = Path.Combine(dir, displayName);
+        if (Directory.Exists(candidate)) return (candidate, true);
+        if (File.Exists(candidate)) return (candidate, false);
+        return null;
+    }
+
+    private void RefreshDirectoryLookup(string dir, DateTime now)
+    {
+        _dirLookupFor = dir;
+        _dirLookupUtc = now;
+        _dirLookupExact = new Dictionary<string, (string, bool)>(StringComparer.OrdinalIgnoreCase);
+        _dirLookupByDisplay = new Dictionary<string, (string, bool)>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            var di = new DirectoryInfo(dir);
+            var opts = new EnumerationOptions
+            {
+                IgnoreInaccessible = true,
+                RecurseSubdirectories = false,
+                AttributesToSkip = 0
+            };
+
+            foreach (var entry in di.EnumerateFileSystemInfos("*", opts))
+            {
+                if (entry is DirectoryInfo)
+                {
+                    _dirLookupExact[entry.Name] = (entry.FullName, true);
+                }
+                else
+                {
+                    _dirLookupExact[entry.Name] = (entry.FullName, false);
+                    string baseName = Path.GetFileNameWithoutExtension(entry.Name);
+                    if (!string.IsNullOrEmpty(baseName) && !_dirLookupByDisplay.ContainsKey(baseName))
+                        _dirLookupByDisplay[baseName] = (entry.FullName, false);
+                }
+            }
+        }
+        catch
+        {
+            // 目录不可读时保留空表，后续按旧逻辑跳过
+        }
     }
 
     public ExplorerSnapshot? CaptureActiveExplorer(IntPtr ignoreOverlayHwnd)
@@ -182,24 +249,15 @@ public sealed class ExplorerInspector
 
                 if (!string.IsNullOrEmpty(currentDir))
                 {
-                    var candidate = Path.Combine(currentDir, name);
-                    if (Directory.Exists(candidate))
-                    {
-                        isFolder = true;
-                        fullPath = candidate;
-                        fileSystemKnown = true;
-                    }
-                    else if (File.Exists(candidate))
-                    {
-                        isFolder = false;
-                        fullPath = candidate;
-                        fileSystemKnown = true;
-                    }
-                    else
-                    {
-                        // 无法识别的虚拟条目，保持旧行为跳过
+                    // 资源管理器开启“隐藏已知文件扩展名”时，UIA 名字可能没有 .xxx，
+                    // 所以通过目录快照同时匹配完整名与去扩展名显示名，避免漏掉文件
+                    var resolved = LookupDirectoryEntry(currentDir, name);
+                    if (resolved == null)
                         continue;
-                    }
+
+                    fullPath = resolved.Value.FullPath;
+                    isFolder = resolved.Value.IsFolder;
+                    fileSystemKnown = true;
                 }
 
                 // Fallback or verify item type via UIA + get exact Name cell Left & Right

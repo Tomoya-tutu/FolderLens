@@ -193,9 +193,11 @@ public sealed partial class AiClient
 
         const string systemPrompt =
             "你是 Windows 文件名翻译助手。把用户给出的文件主名翻译成简洁、自然的简体中文。\n" +
-            "规则：保留数字、日期、版本号、项目代号、专有名词和符号；不要翻译扩展名；不要添加解释。\n" +
-            "输出格式严格为每行一条：序号|译文 （序号必须与输入一致，不改写原文含义）。\n" +
-            "如果某个名称本身就是中文或没有可翻译的英文单词，输出 序号|原名称。";
+            "规则：\n" +
+            "1. 遇到连写、下划线、连字符、驼峰或符号连接的英文文件名，请先按语义合理断词再翻译（例如 GetUserProfile 拆为 Get User Profile，X Bot@Backflip 拆为 X Bot @ Backflip）。\n" +
+            "2. 保留数字、日期、版本号、常见品牌/角色/专有名词（如 X Bot）和符号；不要翻译扩展名；不要添加解释。\n" +
+            "3. 输出格式严格为每行一条：序号|译文（序号必须与输入一致）。\n" +
+            "4. 如果某个名称本身就是中文或没有可翻译的英文单词，输出 序号|原名称。";
 
         string raw = await SendChatCompletionAsync(
             baseUrl, model, apiKey, systemPrompt, sb.ToString(), isCloud, settings.DisableAiThinking, ct,
