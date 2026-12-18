@@ -31,6 +31,9 @@ public partial class OverlayWindow : Window
     private readonly ConcurrentDictionary<IntPtr, OverlayWindow> _surfaces = new();
 
     private volatile bool _forceRedraw;
+    private long _lastHeartbeatTicks;
+    private volatile bool _renderedVisible;
+    private int _watchdogHidePending;
     private string _lastRenderSignature = "";
     private IntPtr _overlayHwnd;
 
@@ -124,8 +127,7 @@ public partial class OverlayWindow : Window
         {
             Dispatcher.BeginInvoke(() =>
             {
-                OverlayCanvas.Children.Clear();
-                Visibility = Visibility.Hidden;
+                HideOverlay();
                 _lastRenderSignature = "";
             });
         }
@@ -133,6 +135,40 @@ public partial class OverlayWindow : Window
         {
             _forceRedraw = true;
         }
+    }
+
+    private void HideOverlay()
+    {
+        OverlayCanvas.Children.Clear();
+        OverlayCanvas.Clip = null;
+        Visibility = Visibility.Hidden;
+        _renderedVisible = false;
+    }
+
+    // 看门狗只做 Win32 检查和隐藏，不依赖 UIA，轮询线程万一卡死也不会留下过期标签
+    internal void WatchdogCheck(long nowTicks)
+    {
+        if (_isManager) return;
+
+        long hb = Volatile.Read(ref _lastHeartbeatTicks);
+        bool stuck = hb != 0 && nowTicks - hb > 2000;
+        bool targetGone = !ExplorerInspector.IsTargetWindowUsable(_boundTargetHwnd);
+        if (!stuck && !targetGone) return;
+        if (!_renderedVisible && !stuck) return;
+
+        _lastRenderSignature = "";
+        _forceRedraw = true;
+        if (Interlocked.Exchange(ref _watchdogHidePending, 1) != 0) return;
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            Interlocked.Exchange(ref _watchdogHidePending, 0);
+            long hb2 = Volatile.Read(ref _lastHeartbeatTicks);
+            bool stillStuck = hb2 != 0 && Environment.TickCount64 - hb2 > 2000;
+            bool stillGone = !ExplorerInspector.IsTargetWindowUsable(_boundTargetHwnd);
+            if ((stillStuck || stillGone) && _renderedVisible)
+                HideOverlay();
+        });
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -224,6 +260,12 @@ public partial class OverlayWindow : Window
                     });
                 }
 
+                long nowTicks = Environment.TickCount64;
+                foreach (var surface in _surfaces.Values)
+                {
+                    try { surface.WatchdogCheck(nowTicks); } catch { }
+                }
+
                 Thread.Sleep(110);
             }
             catch
@@ -239,25 +281,33 @@ public partial class OverlayWindow : Window
         {
             try
             {
+                Volatile.Write(ref _lastHeartbeatTicks, Environment.TickCount64);
+
                 if (!_store.Settings.Enabled)
                 {
                     Thread.Sleep(180);
                     continue;
                 }
 
+                long captureStartTicks = Environment.TickCount64;
                 var snapshot = _inspector.CaptureExplorer(
                     _boundTargetHwnd, _overlayHwnd, _store.Settings.OverlayPersistent);
+                long captureEndTicks = Environment.TickCount64;
+                Volatile.Write(ref _lastHeartbeatTicks, captureEndTicks);
+
+                // 抓取耗时过长说明 UIA/窗口状态可能已过期，丢弃结果重新抓取，避免画出旧位置
+                if (captureEndTicks - captureStartTicks > 1200)
+                {
+                    Thread.Sleep(20);
+                    continue;
+                }
 
                 if (snapshot == null || snapshot.Items.Count == 0)
                 {
                     if (_lastRenderSignature != "")
                     {
                         _lastRenderSignature = "";
-                        Dispatcher.BeginInvoke(() =>
-                        {
-                            OverlayCanvas.Children.Clear();
-                            Visibility = Visibility.Hidden;
-                        });
+                        Dispatcher.BeginInvoke(HideOverlay);
                     }
                     Thread.Sleep(110);
                     continue;
@@ -405,13 +455,13 @@ public partial class OverlayWindow : Window
     {
         if (rows.Count == 0 || !_store.Settings.Enabled)
         {
-            OverlayCanvas.Children.Clear();
-            Visibility = Visibility.Hidden;
+            HideOverlay();
             return;
         }
 
         if (Visibility != Visibility.Visible)
             Visibility = Visibility.Visible;
+        _renderedVisible = true;
 
         // Position overlay in EXACT physical screen pixels via Win32 SetWindowPos so
         // early-boot DPI mismatch or mixed-DPI multi-monitor setups can NEVER shift the overlay!

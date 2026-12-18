@@ -131,6 +131,14 @@ public sealed class ExplorerInspector
                string.Equals(cls, "#32770", StringComparison.Ordinal);
     }
 
+    public static bool IsTargetWindowUsable(IntPtr hwnd)
+    {
+        return IsExplorerWindow(hwnd) &&
+               IsWindowVisible(hwnd) &&
+               !IsIconic(hwnd) &&
+               !IsWindowCloaked(hwnd);
+    }
+
     public ExplorerSnapshot? CaptureExplorer(IntPtr target, IntPtr ignoreOverlayHwnd, bool allowUnfocused)
     {
         if (target == IntPtr.Zero || !IsWindow(target))
@@ -431,10 +439,11 @@ public sealed class ExplorerInspector
                 bool isOwnedByExplorer = GetWindow(cur, GW_OWNER) == explorerHwnd;
 
                 // 常驻模式下资源管理器失焦时，任何位于其上方的普通应用窗口都应遮住标签；
-                // 无标题的边框窗口仅当前台窗口本身才计入，避免误把隐藏系统助手当遮挡物
+                // 当前台窗口无标题（例如无边框应用/游戏）时也必须计入遮挡
+                bool isForegroundWindow = cur == foregroundHwnd;
                 bool isAboveNormalWindow = includeAllAboveWindows &&
                     !isClickThrough && !isIgnoredHelper &&
-                    (hasTitle || (!isToolWindow && cur == foregroundHwnd));
+                    (hasTitle || isForegroundWindow);
 
                 // Clip known Explorer/WinUI3 popups & menus, visible non-click-through windows owned by
                 // this Explorer window (e.g. Win11 XAML flyouts/context menus), real titled topmost windows,
@@ -459,7 +468,7 @@ public sealed class ExplorerInspector
                                 var inter = Rect.Intersect(ocRect, viewport);
                                 double coverRatio = (inter.Width * inter.Height) / vpArea;
                                 bool isSuspiciousFullscreenHelper = !isKnownPopup && coverRatio > 0.85 &&
-                                    isToolWindow && !isOwnedByExplorer;
+                                    isToolWindow && !isOwnedByExplorer && !isForegroundWindow;
 
                                 bool isZeroAlpha = !isKnownPopup && (exStyle & WS_EX_LAYERED) != 0 &&
                                     GetLayeredWindowAttributes(cur, out _, out byte alpha, out uint flags) &&
@@ -568,31 +577,7 @@ public sealed class ExplorerInspector
             return true;
         }, IntPtr.Zero);
 
-        if (string.IsNullOrWhiteSpace(rawAddr))
-            return null;
-
-        int colonIdx = rawAddr.IndexOfAny([':', '：']);
-        if (colonIdx < 0 || colonIdx + 1 >= rawAddr.Length)
-            return null;
-
-        string pathPart = rawAddr[(colonIdx + 1)..].Trim();
-        if (string.IsNullOrEmpty(pathPart))
-            return null;
-
-        if (Directory.Exists(pathPart))
-            return pathPart;
-
-        // Map localized well-known shell folder display names in the address bar
-        return pathPart switch
-        {
-            "桌面" or "Desktop" => Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
-            "文档" or "Documents" => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-            "图片" or "Pictures" => Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
-            "视频" or "Videos" => Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
-            "音乐" or "Music" => Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
-            "下载" or "Downloads" => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
-            _ => null
-        };
+        return TryResolveAddressText(rawAddr);
     }
 
     private string? GetCurrentDirectoryCached(IntPtr explorerHwnd)
@@ -614,52 +599,65 @@ public sealed class ExplorerInspector
         return _cachedDir;
     }
 
+    // 直接读取资源管理器地址栏的 ToolbarWindow32 文本，避免动态 COM（Shell.Application）在多线程下死锁
     private static string? ResolveExplorerPath(IntPtr explorerHwnd)
     {
+        string? rawAddr = null;
+
         try
         {
-            string windowTitle = GetWindowTitle(explorerHwnd);
-            var shellType = Type.GetTypeFromProgID("Shell.Application");
-            if (shellType == null) return null;
-
-            dynamic? shell = Activator.CreateInstance(shellType);
-            if (shell == null) return null;
-
-            string? fallbackMatch = null;
-            foreach (var win in shell.Windows())
+            EnumChildWindows(explorerHwnd, (child, _) =>
             {
-                try
+                if (!IsWindowVisible(child)) return true;
+                if (GetWindowClassName(child) == "ToolbarWindow32")
                 {
-                    long hwndVal = (long)win.HWND;
-                    if (new IntPtr(hwndVal) != explorerHwnd)
-                        continue;
-
-                    string? path = win.Document?.Folder?.Self?.Path as string;
-                    if (string.IsNullOrWhiteSpace(path))
-                        continue;
-
-                    fallbackMatch ??= path;
-
-                    // In Win11 multi-tab Explorer, match the tab whose folder name is in the window title
-                    string folderName = win.Document?.Folder?.Self?.Name as string ?? "";
-                    if (!string.IsNullOrEmpty(folderName) &&
-                        windowTitle.Contains(folderName, StringComparison.OrdinalIgnoreCase))
+                    string txt = GetWindowTitle(child);
+                    if (txt.StartsWith("地址:", StringComparison.Ordinal) ||
+                        txt.StartsWith("地址：", StringComparison.Ordinal) ||
+                        txt.StartsWith("Address:", StringComparison.OrdinalIgnoreCase))
                     {
-                        return path;
+                        rawAddr = txt;
+                        return false;
                     }
                 }
-                catch
-                {
-                    // Skip non-filesystem shell windows
-                }
-            }
-
-            return fallbackMatch;
+                return true;
+            }, IntPtr.Zero);
         }
         catch
         {
             return null;
         }
+
+        return TryResolveAddressText(rawAddr);
+    }
+
+    private static string? TryResolveAddressText(string? rawAddr)
+    {
+        if (string.IsNullOrWhiteSpace(rawAddr))
+            return null;
+
+        int colonIdx = rawAddr.IndexOfAny([':', '：']);
+        if (colonIdx < 0 || colonIdx + 1 >= rawAddr.Length)
+            return null;
+
+        string pathPart = rawAddr[(colonIdx + 1)..].Trim();
+        if (string.IsNullOrEmpty(pathPart))
+            return null;
+
+        if (Directory.Exists(pathPart))
+            return pathPart;
+
+        // 映射地址栏/对话框中本地化的已知文件夹显示名
+        return pathPart switch
+        {
+            "桌面" or "Desktop" => Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
+            "文档" or "Documents" => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "图片" or "Pictures" => Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            "视频" or "Videos" => Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+            "音乐" or "Music" => Environment.GetFolderPath(Environment.SpecialFolder.MyMusic),
+            "下载" or "Downloads" => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+            _ => null
+        };
     }
 
     private static string GetWindowClassName(IntPtr hwnd)
