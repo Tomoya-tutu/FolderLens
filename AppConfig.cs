@@ -25,6 +25,13 @@ public enum TagVisualStyle
     MinimalText = 1
 }
 
+public enum FileNameTranslateMode
+{
+    Off = 0,
+    Suffix = 1,
+    Replace = 2
+}
+
 public enum PanelThemeMode
 {
     FollowSystem = 0,
@@ -50,6 +57,9 @@ public sealed class AppSettings
     public double TagGapPx { get; set; } = 12.0;
     public TagVisualStyle VisualStyle { get; set; } = TagVisualStyle.SoftPill;
     public PanelThemeMode PanelTheme { get; set; } = PanelThemeMode.FollowSystem;
+
+    // 文件名称翻译显示模式（仅对文件生效，不改名、不移动原文件）
+    public FileNameTranslateMode FileNameTranslateMode { get; set; } = FileNameTranslateMode.Off;
 
     // Cache & Change Detection
     public bool AutoReanalyzeOnChange { get; set; } = true;
@@ -127,6 +137,7 @@ public sealed class AppDataStore
 
     private static readonly string SettingsPath = Path.Combine(DataDir, "settings.json");
     private static readonly string CachePath = Path.Combine(DataDir, "cache.json");
+    private static readonly string TranslationsPath = Path.Combine(DataDir, "translations.json");
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -136,15 +147,18 @@ public sealed class AppDataStore
 
     private readonly object _saveLock = new();
     private DateTime _lastCacheSaveUtc = DateTime.MinValue;
+    private DateTime _lastTranslationsSaveUtc = DateTime.MinValue;
 
     public AppSettings Settings { get; private set; }
     public ConcurrentDictionary<string, CachedHintEntry> Cache { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public ConcurrentDictionary<string, string> TranslationCache { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public AppDataStore()
     {
         Directory.CreateDirectory(DataDir);
         Settings = LoadSettings();
         LoadCache();
+        LoadTranslations();
     }
 
     public string GetDataDirectory() => DataDir;
@@ -241,6 +255,41 @@ public sealed class AppDataStore
     {
         Cache.Clear();
         SaveCache(force: true);
+    }
+
+    private void LoadTranslations()
+    {
+        try
+        {
+            if (!File.Exists(TranslationsPath)) return;
+            var json = File.ReadAllText(TranslationsPath);
+            var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(json, JsonOpts);
+            if (dict == null) return;
+            foreach (var kv in dict)
+            {
+                if (!string.IsNullOrWhiteSpace(kv.Key))
+                    TranslationCache[kv.Key] = kv.Value ?? "";
+            }
+        }
+        catch { }
+    }
+
+    public void SaveTranslations(bool force = false)
+    {
+        if (!force && (DateTime.UtcNow - _lastTranslationsSaveUtc).TotalSeconds < 2.0)
+            return;
+
+        lock (_saveLock)
+        {
+            try
+            {
+                _lastTranslationsSaveUtc = DateTime.UtcNow;
+                Directory.CreateDirectory(DataDir);
+                var dict = TranslationCache.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+                File.WriteAllText(TranslationsPath, JsonSerializer.Serialize(dict, JsonOpts));
+            }
+            catch { }
+        }
     }
 
     public bool IsBlacklisted(string folderName, string? fullPath)

@@ -404,6 +404,21 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- File Name Translation Card -->
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="文件名称翻译（只读显示，不改名、不移动原文件）" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,8"/>
+
+                                <WrapPanel Margin="0,0,0,6">
+                                    <RadioButton x:Name="RbTranslateOff" GroupName="TranslateModeGroup" Content="关闭显示（默认）" Margin="0,0,18,0" Checked="TranslateMode_Checked"/>
+                                    <RadioButton x:Name="RbTranslateSuffix" GroupName="TranslateModeGroup" Content="同款后缀标签（原名后追加译文）" Margin="0,0,18,0" Checked="TranslateMode_Checked"/>
+                                    <RadioButton x:Name="RbTranslateReplace" GroupName="TranslateModeGroup" Content="替代显示（原位置显示中文译名）" Checked="TranslateMode_Checked"/>
+                                </WrapPanel>
+
+                                <TextBlock Text="仅翻译文件（文件夹仍显示原有说明标签），保留原扩展名。覆盖层全程点击穿透，右键菜单、悬停提示、重命名输入框等会自动避让，不影响正常打开/拖动/改名。翻译使用当前档位的 AI 模型（L0/L1 时自动选用已配置的本地或云端模型），结果本地缓存。" Foreground="{DynamicResource TextMuted}" FontSize="11.5" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
                         <!-- Global Hotkeys Card -->
                         <Border Style="{StaticResource CardStyle}">
                             <StackPanel>

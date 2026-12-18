@@ -9,6 +9,7 @@ namespace FolderHintOverlay;
 public sealed record VisibleFolderItem(
     string Name,
     string? FullPath,
+    bool IsFolder,
     double RowLeftPx,
     double TextLeftPx,
     double RowTopPx,
@@ -124,6 +125,10 @@ public sealed class ExplorerInspector
         if (viewport.Height < 10)
             return null;
 
+        // 重命名输入框激活时完全隐藏覆盖层，绝不遮挡正在编辑的文件名
+        if (IsInlineRenameActive(viewport))
+            return null;
+
         string? currentDir = isFileDialog
             ? ResolveFileDialogPath(fg)
             : GetCurrentDirectoryCached(fg);
@@ -173,6 +178,7 @@ public sealed class ExplorerInspector
 
                 string? fullPath = null;
                 bool isFolder = false;
+                bool fileSystemKnown = false;
 
                 if (!string.IsNullOrEmpty(currentDir))
                 {
@@ -181,19 +187,26 @@ public sealed class ExplorerInspector
                     {
                         isFolder = true;
                         fullPath = candidate;
+                        fileSystemKnown = true;
                     }
                     else if (File.Exists(candidate))
                     {
-                        // Skip regular files; only annotate folders
+                        isFolder = false;
+                        fullPath = candidate;
+                        fileSystemKnown = true;
+                    }
+                    else
+                    {
+                        // 无法识别的虚拟条目，保持旧行为跳过
                         continue;
                     }
                 }
 
-                // Fallback or verify folder type via UIA + get exact Name cell Left & Right
+                // Fallback or verify item type via UIA + get exact Name cell Left & Right
                 double textLeft = cachedNameTextLeft ?? (rowRect.Left + 36);
                 double itemNameColRight = cachedNameColRight ?? nameColRight;
 
-                if (!isFolder || cachedNameTextLeft == null)
+                if (cachedNameTextLeft == null || !fileSystemKnown)
                 {
                     try
                     {
@@ -224,7 +237,7 @@ public sealed class ExplorerInspector
                                         }
                                     }
                                 }
-                                else if (!isFolder && autoId == "System.ItemTypeText")
+                                else if (!fileSystemKnown && autoId == "System.ItemTypeText")
                                 {
                                     if (child.TryGetCachedPattern(ValuePattern.Pattern, out var patObj) &&
                                         patObj is ValuePattern vp)
@@ -246,12 +259,10 @@ public sealed class ExplorerInspector
                     }
                 }
 
-                if (!isFolder)
-                    continue;
-
                 items.Add(new VisibleFolderItem(
                     name,
                     fullPath,
+                    isFolder,
                     rowRect.Left,
                     textLeft,
                     rowRect.Top,
@@ -267,6 +278,22 @@ public sealed class ExplorerInspector
 
         var occluders = CollectOccludingRectsAbove(fg, ignoreOverlayHwnd, viewport);
         return new ExplorerSnapshot(fg, currentDir, viewport, items, occluders);
+    }
+
+    private static bool IsInlineRenameActive(Rect viewport)
+    {
+        try
+        {
+            var focused = AutomationElement.FocusedElement;
+            if (focused == null) return false;
+            if (!focused.Current.ControlType.Equals(ControlType.Edit)) return false;
+            var r = focused.Current.BoundingRectangle;
+            return !r.IsEmpty && r.IntersectsWith(viewport);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static List<Rect> CollectOccludingRectsAbove(IntPtr explorerHwnd, IntPtr ignoreOverlayHwnd, Rect viewport)

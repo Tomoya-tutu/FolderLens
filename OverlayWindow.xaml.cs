@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -12,6 +13,13 @@ namespace FolderHintOverlay;
 
 public partial class OverlayWindow : Window
 {
+    private sealed record OverlayRow(
+        VisibleFolderItem Item,
+        FolderHint? Hint,
+        string? Translation,
+        bool IsDarkRow,
+        System.Drawing.Color RowBg);
+
     private readonly AppDataStore _store;
     private readonly FolderExplainer _explainer;
     private readonly ExplorerInspector _inspector = new();
@@ -141,14 +149,16 @@ public partial class OverlayWindow : Window
                 }
 
                 // Always force real-time per-row pixel luminance sampling (100% independent of Dashboard theme!)
-                bool[] rowIsDark = SampleRowDarkFlags(snapshot.ViewportPx, snapshot.Items);
+                var rowVisuals = SampleRowBackgrounds(snapshot.ViewportPx, snapshot.Items);
+                var translateMode = _store.Settings.FileNameTranslateMode;
 
-                var drawList = new List<(VisibleFolderItem Item, FolderHint Hint, bool IsDarkRow)>(snapshot.Items.Count);
+                var drawList = new List<OverlayRow>(snapshot.Items.Count);
                 var sigBuilder = new System.Text.StringBuilder(512);
                 sigBuilder.Append(snapshot.ViewportPx.Left).Append(',')
                           .Append(snapshot.ViewportPx.Top).Append(',')
                           .Append(snapshot.ViewportPx.Width).Append(',')
-                          .Append(snapshot.ViewportPx.Height).Append('|');
+                          .Append(snapshot.ViewportPx.Height).Append('|')
+                          .Append((int)translateMode).Append('|');
 
                 foreach (var occ in snapshot.OccludingRectsPx)
                 {
@@ -162,17 +172,35 @@ public partial class OverlayWindow : Window
                 for (int i = 0; i < snapshot.Items.Count; i++)
                 {
                     var item = snapshot.Items[i];
-                    var hint = _explainer.GetOrRequestHint(item.Name, item.FullPath);
-                    if (hint == null) continue;
+                    var visual = i < rowVisuals.Length
+                        ? rowVisuals[i]
+                        : (FallbackRowColor(), IsWindowsAppsDarkTheme());
+                    bool darkRow = visual.Item2;
 
-                    bool darkRow = i < rowIsDark.Length && rowIsDark[i];
-                    drawList.Add((item, hint, darkRow));
-                    sigBuilder.Append(item.Name).Append(':')
+                    FolderHint? hint = null;
+                    string? translation = null;
+
+                    if (item.IsFolder)
+                    {
+                        hint = _explainer.GetOrRequestHint(item.Name, item.FullPath);
+                        if (hint == null) continue;
+                    }
+                    else
+                    {
+                        if (translateMode == FileNameTranslateMode.Off) continue;
+                        translation = _explainer.Translator.GetTranslation(item.Name, item.FullPath);
+                        if (string.IsNullOrEmpty(translation)) continue;
+                    }
+
+                    drawList.Add(new OverlayRow(item, hint, translation, darkRow, visual.Item1));
+                    // Row background color is part of the signature so selection/hover highlight changes repaint the mask
+                    sigBuilder.Append(item.IsFolder ? 'D' : 'F').Append(item.Name).Append(':')
                               .Append((int)item.RowTopPx).Append(':')
                               .Append((int)item.NameColumnRightPx).Append(':')
                               .Append(darkRow ? 'D' : 'L').Append(':')
-                              .Append(hint.Text).Append(':')
-                              .Append((int)hint.Tone).Append(';');
+                              .Append(visual.Item1.ToArgb()).Append(':')
+                              .Append(hint != null ? hint.Text : translation).Append(':')
+                              .Append(hint != null ? (int)hint.Tone : 0).Append(';');
                 }
 
                 string sig = sigBuilder.ToString();
@@ -195,9 +223,9 @@ public partial class OverlayWindow : Window
         }
     }
 
-    private static bool[] SampleRowDarkFlags(Rect viewportPx, List<VisibleFolderItem> items)
+    private static (System.Drawing.Color Bg, bool IsDark)[] SampleRowBackgrounds(Rect viewportPx, List<VisibleFolderItem> items)
     {
-        var flags = new bool[items.Count];
+        var flags = new (System.Drawing.Color Bg, bool IsDark)[items.Count];
         if (items.Count == 0) return flags;
 
         // Single 1px vertical BitBlt at the left margin of the row highlight band
@@ -220,25 +248,33 @@ public partial class OverlayWindow : Window
                 relY = Math.Clamp(relY, 0, vpHeight - 1);
                 var c = strip.GetPixel(0, relY);
                 double luma = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B;
-                flags[i] = luma < 140.0;
+                flags[i] = (System.Drawing.Color.FromArgb(255, c.R, c.G, c.B), luma < 140.0);
             }
         }
         catch
         {
             bool fallbackDark = IsWindowsAppsDarkTheme();
-            Array.Fill(flags, fallbackDark);
+            var fallbackColor = FallbackRowColor();
+            Array.Fill(flags, (fallbackColor, fallbackDark));
         }
 
         return flags;
     }
 
+    private static System.Drawing.Color FallbackRowColor()
+    {
+        return IsWindowsAppsDarkTheme()
+            ? System.Drawing.Color.FromArgb(255, 32, 32, 32)
+            : System.Drawing.Color.FromArgb(255, 255, 255, 255);
+    }
+
     private void RenderOverlay(
         IntPtr explorerHwnd,
         Rect viewportPx,
-        List<(VisibleFolderItem Item, FolderHint Hint, bool IsDarkRow)> items,
+        List<OverlayRow> rows,
         List<Rect> occludingRectsPx)
     {
-        if (items.Count == 0 || !_store.Settings.Enabled)
+        if (rows.Count == 0 || !_store.Settings.Enabled)
         {
             OverlayCanvas.Children.Clear();
             Visibility = Visibility.Hidden;
@@ -308,8 +344,9 @@ public partial class OverlayWindow : Window
         double tagGap = Math.Clamp(s.TagGapPx, 4.0, 32.0);
         bool isMinimalText = s.VisualStyle == TagVisualStyle.MinimalText;
 
-        foreach (var (item, hint, isDarkRow) in items)
+        foreach (var row in rows)
         {
+            var item = row.Item;
             double textLeftLocal = (item.TextLeftPx - pxLeft) / scaleX;
             double rowTopLocal = (item.RowTopPx - pxTop) / scaleY;
             double rowHeightLocal = item.RowHeightPx / scaleY;
@@ -320,55 +357,137 @@ public partial class OverlayWindow : Window
             double tagFontSize = Math.Min(desiredFontSize, maxSafeFont);
             double explorerNameFontSize = Math.Min(12.0, Math.Max(9.0, rowHeightLocal * 0.48));
 
-            double nameWidthDip = MeasureTextWidth(item.Name, explorerNameFontSize, scaleX);
+            if (!item.IsFolder)
+            {
+                string translation = row.Translation ?? "";
+                if (translation.Length == 0) continue;
 
-            double tagLeftLocal = textLeftLocal + nameWidthDip + tagGap;
+                if (s.FileNameTranslateMode == FileNameTranslateMode.Replace)
+                {
+                    AddReplacedFileName(item, translation, row, textLeftLocal, rowTopLocal,
+                        rowHeightLocal, nameColRightLocal, explorerNameFontSize);
+                }
+                else
+                {
+                    double nameWidthDip = MeasureTextWidth(item.Name, explorerNameFontSize, scaleX);
+                    double tagLeftLocal = textLeftLocal + nameWidthDip + tagGap;
+                    double availableWidth = (nameColRightLocal - 8.0) - tagLeftLocal;
+                    if (availableWidth < 48) continue;
+
+                    var tagEl = BuildTagElement(translation, HintTone.Normal, row.IsDarkRow,
+                        availableWidth, rowHeightLocal, tagOpacity, tagFontSize, isMinimalText);
+                    double topLocal = rowTopLocal + Math.Max(0, (rowHeightLocal - tagEl.DesiredSize.Height) / 2.0);
+                    Canvas.SetLeft(tagEl, tagLeftLocal);
+                    Canvas.SetTop(tagEl, topLocal);
+                    OverlayCanvas.Children.Add(tagEl);
+                }
+                continue;
+            }
+
+            var hint = row.Hint;
+            if (hint == null) continue;
+
+            double nameWidth = MeasureTextWidth(item.Name, explorerNameFontSize, scaleX);
+            double hintLeftLocal = textLeftLocal + nameWidth + tagGap;
             double maxRightLocal = nameColRightLocal - 8.0;
-            double availableWidth = maxRightLocal - tagLeftLocal;
+            double availableHintWidth = maxRightLocal - hintLeftLocal;
 
             // Skip inline tag if folder name is too long (avoid colliding with Modified Date column)
-            if (availableWidth < 48)
+            if (availableHintWidth < 48)
                 continue;
 
-            var (bgBrush, fgBrush) = GetToneBrushes(hint.Tone, isDarkRow);
-
-            var tb = new TextBlock
-            {
-                Text = hint.Text,
-                FontFamily = ExplorerTypeface.FontFamily,
-                FontSize = tagFontSize,
-                Foreground = fgBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = Math.Max(20, availableWidth - (isMinimalText ? 4 : 12)),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-
-            FrameworkElement element;
-            if (isMinimalText)
-            {
-                tb.Opacity = tagOpacity;
-                element = tb;
-            }
-            else
-            {
-                element = new Border
-                {
-                    Background = bgBrush,
-                    CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(6, 1, 6, 1),
-                    Child = tb,
-                    Opacity = tagOpacity
-                };
-            }
-
-            element.Measure(new System.Windows.Size(Math.Max(1, availableWidth), Math.Max(1, rowHeightLocal)));
-            double elHeight = element.DesiredSize.Height;
-            double topLocal = rowTopLocal + Math.Max(0, (rowHeightLocal - elHeight) / 2.0);
-
-            Canvas.SetLeft(element, tagLeftLocal);
-            Canvas.SetTop(element, topLocal);
-            OverlayCanvas.Children.Add(element);
+            var hintEl = BuildTagElement(hint.Text, hint.Tone, row.IsDarkRow,
+                availableHintWidth, rowHeightLocal, tagOpacity, tagFontSize, isMinimalText);
+            double hintTopLocal = rowTopLocal + Math.Max(0, (rowHeightLocal - hintEl.DesiredSize.Height) / 2.0);
+            Canvas.SetLeft(hintEl, hintLeftLocal);
+            Canvas.SetTop(hintEl, hintTopLocal);
+            OverlayCanvas.Children.Add(hintEl);
         }
+    }
+
+    private static FrameworkElement BuildTagElement(
+        string text, HintTone tone, bool isDarkRow, double availableWidth, double rowHeightLocal,
+        double opacity, double fontSize, bool isMinimalText)
+    {
+        var (bgBrush, fgBrush) = GetToneBrushes(tone, isDarkRow);
+
+        var tb = new TextBlock
+        {
+            Text = text,
+            FontFamily = ExplorerTypeface.FontFamily,
+            FontSize = fontSize,
+            Foreground = fgBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = Math.Max(20, availableWidth - (isMinimalText ? 4 : 12)),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        FrameworkElement element;
+        if (isMinimalText)
+        {
+            tb.Opacity = opacity;
+            element = tb;
+        }
+        else
+        {
+            element = new Border
+            {
+                Background = bgBrush,
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 1, 6, 1),
+                Child = tb,
+                Opacity = opacity
+            };
+        }
+
+        element.Measure(new System.Windows.Size(Math.Max(1, availableWidth), Math.Max(1, rowHeightLocal)));
+        return element;
+    }
+
+    private void AddReplacedFileName(
+        VisibleFolderItem item, string translation, OverlayRow row,
+        double textLeftLocal, double rowTopLocal, double rowHeightLocal, double nameColRightLocal,
+        double fontSize)
+    {
+        string ext = Path.GetExtension(item.Name);
+        string display = translation + ext;
+
+        // Inset 1px vertically so Explorer's row borders/highlight edges stay intact
+        double left = Math.Max(0, textLeftLocal - 3);
+        double width = nameColRightLocal - 6 - left;
+        double height = Math.Max(10, rowHeightLocal - 2);
+        if (width < 16) return;
+
+        var bgBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(
+            row.RowBg.A, row.RowBg.R, row.RowBg.G, row.RowBg.B));
+        System.Windows.Media.Brush fgBrush = row.IsDarkRow
+            ? System.Windows.Media.Brushes.White
+            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(17, 24, 39));
+
+        var tb = new TextBlock
+        {
+            Text = display,
+            FontFamily = ExplorerTypeface.FontFamily,
+            FontSize = fontSize,
+            Foreground = fgBrush,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = Math.Max(12, width - 8),
+            Margin = new Thickness(4, 0, 2, 0)
+        };
+
+        var patch = new Border
+        {
+            Background = bgBrush,
+            Width = width,
+            Height = height,
+            Child = tb,
+            SnapsToDevicePixels = true
+        };
+
+        Canvas.SetLeft(patch, left);
+        Canvas.SetTop(patch, rowTopLocal + 1);
+        OverlayCanvas.Children.Add(patch);
     }
 
     private static double MeasureTextWidth(string text, double fontSize, double pixelsPerDip)

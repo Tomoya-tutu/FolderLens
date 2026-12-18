@@ -206,8 +206,10 @@ public partial class App : System.Windows.Application
     protected override void OnExit(ExitEventArgs e)
     {
         _ipcCts.Cancel();
+        _explainer?.Translator.Dispose();
         _store?.SaveSettings();
         _store?.SaveCache(force: true);
+        _store?.SaveTranslations(force: true);
 
         if (_trayIcon != null)
         {

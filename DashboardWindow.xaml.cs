@@ -112,6 +112,9 @@ public partial class DashboardWindow : Window
 
         RbStylePill.IsChecked = s.VisualStyle == TagVisualStyle.SoftPill;
         RbStyleText.IsChecked = s.VisualStyle == TagVisualStyle.MinimalText;
+        RbTranslateOff.IsChecked = s.FileNameTranslateMode == FileNameTranslateMode.Off;
+        RbTranslateSuffix.IsChecked = s.FileNameTranslateMode == FileNameTranslateMode.Suffix;
+        RbTranslateReplace.IsChecked = s.FileNameTranslateMode == FileNameTranslateMode.Replace;
         RbPanelAuto.IsChecked = s.PanelTheme == PanelThemeMode.FollowSystem;
         RbPanelLight.IsChecked = s.PanelTheme == PanelThemeMode.Light;
         RbPanelDark.IsChecked = s.PanelTheme == PanelThemeMode.Dark;
@@ -423,6 +426,21 @@ public partial class DashboardWindow : Window
         _store.Settings.TagGapPx = Math.Round(GapSlider.Value, 0);
         UpdateSliderLabels();
         _store.SaveSettings();
+        _overlay.ApplySettings();
+    }
+
+    private void TranslateMode_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_isLoadingUi) return;
+
+        _store.Settings.FileNameTranslateMode = RbTranslateReplace.IsChecked == true
+            ? FileNameTranslateMode.Replace
+            : RbTranslateSuffix.IsChecked == true
+                ? FileNameTranslateMode.Suffix
+                : FileNameTranslateMode.Off;
+
+        _store.SaveSettings();
+        _explainer.Translator.NotifySettingsChanged();
         _overlay.ApplySettings();
     }
 

@@ -25,6 +25,7 @@ public sealed partial class FolderExplainer
 {
     private readonly AppDataStore _store;
     private readonly AiClient _aiClient = new();
+    private readonly FileNameTranslator _translator;
     private readonly ConcurrentDictionary<string, byte> _inFlight = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> _aiInFlight = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _lastFingerprintCheckUtc = new(StringComparer.OrdinalIgnoreCase);
@@ -36,14 +37,18 @@ public sealed partial class FolderExplainer
     {
         _store = store;
         _aiSemaphore = new SemaphoreSlim(Math.Clamp(_store.Settings.MaxAiConcurrency, 1, 6));
+        _translator = new FileNameTranslator(_store, _aiClient);
+        _translator.Updated += () => HintUpdated?.Invoke();
     }
 
     public AiClient AiClient => _aiClient;
+    public FileNameTranslator Translator => _translator;
 
     public void OnSettingsChanged()
     {
         int max = Math.Clamp(_store.Settings.MaxAiConcurrency, 1, 6);
         _aiSemaphore = new SemaphoreSlim(max, max);
+        _translator.NotifySettingsChanged();
         HintUpdated?.Invoke();
     }
 

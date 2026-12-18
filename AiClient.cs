@@ -159,6 +159,67 @@ public sealed partial class AiClient
         return string.IsNullOrWhiteSpace(parsed.Summary) ? null : parsed;
     }
 
+    // ==================== 文件名翻译 ====================
+    public async Task<Dictionary<string, string>> TranslateFileNamesAsync(
+        IReadOnlyList<string> baseNames,
+        AppSettings settings,
+        bool isCloud,
+        CancellationToken ct = default)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (baseNames.Count == 0) return result;
+
+        var (baseUrl, model, apiKey) = ResolveEndpoint(isCloud, settings);
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            return result;
+        if (isCloud && string.IsNullOrWhiteSpace(apiKey))
+            return result;
+
+        // 本地模型未填写模型名时自动拉取第一个已加载的模型
+        if (!isCloud && string.IsNullOrWhiteSpace(model))
+        {
+            var fetched = await FetchModelsAsync(baseUrl, apiKey, ct);
+            if (fetched.Success && fetched.Models.Count > 0)
+                model = fetched.Models[0];
+            else
+                return result;
+        }
+        if (string.IsNullOrWhiteSpace(model))
+            return result;
+
+        var sb = new StringBuilder();
+        for (int i = 0; i < baseNames.Count; i++)
+            sb.AppendLine($"{i + 1}. {baseNames[i]}");
+
+        const string systemPrompt =
+            "你是 Windows 文件名翻译助手。把用户给出的文件主名翻译成简洁、自然的简体中文。\n" +
+            "规则：保留数字、日期、版本号、项目代号、专有名词和符号；不要翻译扩展名；不要添加解释。\n" +
+            "输出格式严格为每行一条：序号|译文 （序号必须与输入一致，不改写原文含义）。\n" +
+            "如果某个名称本身就是中文或没有可翻译的英文单词，输出 序号|原名称。";
+
+        string raw = await SendChatCompletionAsync(
+            baseUrl, model, apiKey, systemPrompt, sb.ToString(), isCloud, settings.DisableAiThinking, ct,
+            maxTokens: Math.Clamp(80 + baseNames.Count * 28, 160, 1024));
+
+        if (string.IsNullOrWhiteSpace(raw))
+            return result;
+
+        raw = ThinkTagRegex().Replace(raw, "");
+        foreach (var rawLine in raw.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var m = TranslateLineRegex().Match(rawLine.Trim());
+            if (!m.Success) continue;
+            if (!int.TryParse(m.Groups[1].Value, out int idx)) continue;
+            if (idx < 1 || idx > baseNames.Count) continue;
+
+            string translated = m.Groups[2].Value.Trim().Trim('"', '“', '”', '\'', ' ');
+            if (translated.Length > 48) translated = translated[..48];
+            result[baseNames[idx - 1]] = translated;
+        }
+
+        return result;
+    }
+
     private static (string BaseUrl, string Model, string ApiKey) ResolveEndpoint(bool isCloud, AppSettings s)
     {
         return isCloud
@@ -266,7 +327,8 @@ public sealed partial class AiClient
         string userPrompt,
         bool isCloud,
         bool disableThinking,
-        CancellationToken ct)
+        CancellationToken ct,
+        int maxTokens = 320)
     {
         string endpoint = baseUrl.TrimEnd('/');
         if (!endpoint.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
@@ -276,7 +338,7 @@ public sealed partial class AiClient
         {
             ["model"] = model,
             ["temperature"] = 0.2,
-            ["max_tokens"] = disableThinking ? 320 : 1024,
+            ["max_tokens"] = disableThinking ? maxTokens : Math.Max(maxTokens, 1024),
             ["messages"] = new object[]
             {
                 new { role = "system", content = systemPrompt },
@@ -337,6 +399,9 @@ public sealed partial class AiClient
 
     [GeneratedRegex(@"<think>[\s\S]*?</think>", RegexOptions.IgnoreCase)]
     private static partial Regex ThinkTagRegex();
+
+    [GeneratedRegex(@"^\s*(\d+)\s*[.、|｜:：]\s*(.+?)\s*$")]
+    private static partial Regex TranslateLineRegex();
 
     [GeneratedRegex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")]
     private static partial Regex EmailRegex();
