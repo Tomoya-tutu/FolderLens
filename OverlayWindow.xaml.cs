@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
@@ -24,6 +25,10 @@ public partial class OverlayWindow : Window
     private readonly FolderExplainer _explainer;
     private readonly ExplorerInspector _inspector = new();
     private readonly CancellationTokenSource _cts = new();
+    private readonly IntPtr _boundTargetHwnd;
+    private readonly bool _isManager;
+    private readonly Action _hintUpdatedHandler;
+    private readonly ConcurrentDictionary<IntPtr, OverlayWindow> _surfaces = new();
 
     private volatile bool _forceRedraw;
     private string _lastRenderSignature = "";
@@ -36,11 +41,19 @@ public partial class OverlayWindow : Window
         FontStretches.Normal);
 
     public OverlayWindow(AppDataStore store, FolderExplainer explainer)
+        : this(store, explainer, IntPtr.Zero)
+    {
+    }
+
+    public OverlayWindow(AppDataStore store, FolderExplainer explainer, IntPtr boundTargetHwnd)
     {
         InitializeComponent();
         _store = store;
         _explainer = explainer;
-        _explainer.HintUpdated += () => _forceRedraw = true;
+        _boundTargetHwnd = boundTargetHwnd;
+        _isManager = boundTargetHwnd == IntPtr.Zero;
+        _hintUpdatedHandler = () => _forceRedraw = true;
+        _explainer.HintUpdated += _hintUpdatedHandler;
         SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         Loaded += OnLoaded;
@@ -48,7 +61,18 @@ public partial class OverlayWindow : Window
         {
             SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged;
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+            _explainer.HintUpdated -= _hintUpdatedHandler;
             _cts.Cancel();
+            if (_isManager)
+            {
+                foreach (var kv in _surfaces.ToArray())
+                {
+                    if (_surfaces.TryRemove(kv.Key, out var surface))
+                    {
+                        try { surface.Close(); } catch { }
+                    }
+                }
+            }
         };
     }
 
@@ -75,6 +99,13 @@ public partial class OverlayWindow : Window
 
     public void ForceRefreshNow()
     {
+        if (_isManager)
+        {
+            foreach (var surface in _surfaces.Values)
+                surface.ForceRefreshNow();
+            return;
+        }
+
         _inspector.ResetHandles();
         _lastRenderSignature = "";
         _forceRedraw = true;
@@ -82,6 +113,13 @@ public partial class OverlayWindow : Window
 
     public void ApplySettings()
     {
+        if (_isManager)
+        {
+            foreach (var surface in _surfaces.Values)
+                surface.ApplySettings();
+            return;
+        }
+
         if (!_store.Settings.Enabled)
         {
             Dispatcher.BeginInvoke(() =>
@@ -108,7 +146,20 @@ public partial class OverlayWindow : Window
             exStyle | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
 
         Visibility = Visibility.Hidden;
-        HandleReady?.Invoke(_overlayHwnd);
+
+        if (_isManager)
+        {
+            HandleReady?.Invoke(_overlayHwnd);
+
+            var manager = new Thread(ManagerLoop)
+            {
+                IsBackground = true,
+                Name = "ExplorerOverlayManager"
+            };
+            manager.SetApartmentState(ApartmentState.STA);
+            manager.Start();
+            return;
+        }
 
         var worker = new Thread(PollLoop)
         {
@@ -117,6 +168,69 @@ public partial class OverlayWindow : Window
         };
         worker.SetApartmentState(ApartmentState.STA);
         worker.Start();
+    }
+
+    // 常驻模式可同时跟踪多个资源管理器窗口，每个窗口分配一个独立透明覆盖层
+    private void ManagerLoop()
+    {
+        var tracked = new HashSet<IntPtr>();
+        while (!_cts.IsCancellationRequested)
+        {
+            try
+            {
+                bool persistent = _store.Settings.OverlayPersistent;
+                IntPtr fgExplorer = ExplorerInspector.GetForegroundExplorerHwnd();
+                if (fgExplorer != IntPtr.Zero)
+                    tracked.Add(fgExplorer);
+
+                if (!persistent)
+                {
+                    tracked.Clear();
+                    if (fgExplorer != IntPtr.Zero)
+                        tracked.Add(fgExplorer);
+                }
+
+                foreach (var h in tracked.ToList())
+                {
+                    if (!ExplorerInspector.IsExplorerWindow(h))
+                        tracked.Remove(h);
+                }
+
+                foreach (var kv in _surfaces.ToArray())
+                {
+                    if (!tracked.Contains(kv.Key) && _surfaces.TryRemove(kv.Key, out var stale))
+                    {
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            try { stale.Close(); } catch { }
+                        });
+                    }
+                }
+
+                foreach (var h in tracked)
+                {
+                    if (_surfaces.ContainsKey(h))
+                        continue;
+
+                    Dispatcher.Invoke(() =>
+                    {
+                        if (_cts.IsCancellationRequested || _surfaces.ContainsKey(h) ||
+                            !ExplorerInspector.IsExplorerWindow(h))
+                            return;
+
+                        var surface = new OverlayWindow(_store, _explainer, h);
+                        _surfaces[h] = surface;
+                        surface.Show();
+                    });
+                }
+
+                Thread.Sleep(110);
+            }
+            catch
+            {
+                Thread.Sleep(180);
+            }
+        }
     }
 
     private void PollLoop()
@@ -131,7 +245,8 @@ public partial class OverlayWindow : Window
                     continue;
                 }
 
-                var snapshot = _inspector.CaptureActiveExplorer(_overlayHwnd, _store.Settings.OverlayPersistent);
+                var snapshot = _inspector.CaptureExplorer(
+                    _boundTargetHwnd, _overlayHwnd, _store.Settings.OverlayPersistent);
 
                 if (snapshot == null || snapshot.Items.Count == 0)
                 {
