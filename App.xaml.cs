@@ -166,6 +166,22 @@ public partial class App : System.Windows.Application
         };
         menu.Items.Add(toggleItem);
 
+        var persistentItem = new WinForms.ToolStripMenuItem("常驻显示（失焦不隐藏）")
+        {
+            CheckOnClick = true,
+            Checked = _store?.Settings.OverlayPersistent ?? true
+        };
+        persistentItem.Click += (_, _) =>
+        {
+            if (_store == null) return;
+            _store.Settings.OverlayPersistent = persistentItem.Checked;
+            _store.SaveSettings();
+            _overlayWindow?.ApplySettings();
+            _dashboardWindow?.SyncPersistentCheckbox();
+        };
+        menu.Opening += (_, _) => persistentItem.Checked = _store?.Settings.OverlayPersistent ?? true;
+        menu.Items.Add(persistentItem);
+
         menu.Items.Add(new WinForms.ToolStripSeparator());
 
         var autoStartItem = new WinForms.ToolStripMenuItem("开机自动启动")

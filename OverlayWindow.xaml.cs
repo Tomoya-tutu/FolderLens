@@ -131,7 +131,7 @@ public partial class OverlayWindow : Window
                     continue;
                 }
 
-                var snapshot = _inspector.CaptureActiveExplorer(_overlayHwnd);
+                var snapshot = _inspector.CaptureActiveExplorer(_overlayHwnd, _store.Settings.OverlayPersistent);
 
                 if (snapshot == null || snapshot.Items.Count == 0)
                 {

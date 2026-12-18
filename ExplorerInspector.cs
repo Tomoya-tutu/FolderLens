@@ -31,6 +31,10 @@ public sealed class ExplorerInspector
     private string? _cachedDir;
     private DateTime _lastDirCheckUtc = DateTime.MinValue;
 
+    // 常驻模式：记录最近一次激活的资源管理器窗口，失焦后继续跟踪它
+    private IntPtr _stickyExplorerHwnd;
+    private uint _stickyExplorerPid;
+
     // 目录内容快照缓存：兼容资源管理器“隐藏已知文件扩展名”时 UIA 名字缺少 .xxx 的情况
     private Dictionary<string, (string FullPath, bool IsFolder)> _dirLookupExact = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, (string FullPath, bool IsFolder)> _dirLookupByDisplay = new(StringComparer.OrdinalIgnoreCase);
@@ -107,23 +111,52 @@ public sealed class ExplorerInspector
         }
     }
 
-    public ExplorerSnapshot? CaptureActiveExplorer(IntPtr ignoreOverlayHwnd)
+    public ExplorerSnapshot? CaptureActiveExplorer(IntPtr ignoreOverlayHwnd, bool keepOnBlur = false)
     {
         IntPtr fg = GetForegroundWindow();
-        if (fg == IntPtr.Zero || IsIconic(fg))
+        IntPtr target = IntPtr.Zero;
+        bool targetIsForeground = false;
+
+        if (fg != IntPtr.Zero && !IsIconic(fg))
+        {
+            string fgClass = GetWindowClassName(fg);
+            if (string.Equals(fgClass, "CabinetWClass", StringComparison.Ordinal) ||
+                string.Equals(fgClass, "#32770", StringComparison.Ordinal))
+            {
+                target = fg;
+                targetIsForeground = true;
+                RememberStickyExplorer(fg);
+            }
+        }
+
+        if (target == IntPtr.Zero)
+        {
+            if (!keepOnBlur)
+                return null;
+
+            target = ResolveStickyExplorer();
+            if (target == IntPtr.Zero)
+                return null;
+        }
+
+        // 所属资源管理器被最小化、关闭或切到其他虚拟桌面时隐藏
+        if (!IsWindowVisible(target) || IsIconic(target) || IsWindowCloaked(target))
             return null;
 
-        string cls = GetWindowClassName(fg);
+        string cls = GetWindowClassName(target);
         bool isExplorer = string.Equals(cls, "CabinetWClass", StringComparison.Ordinal);
         bool isFileDialog = string.Equals(cls, "#32770", StringComparison.Ordinal);
         if (!isExplorer && !isFileDialog)
+        {
+            ClearStickyExplorer();
             return null;
+        }
 
         // Hide cleanly while a right-click context menu or popup menu is open
-        if (IsInMenuMode(fg))
+        if (targetIsForeground && IsInMenuMode(fg))
             return null;
 
-        var (directUiHwnd, listElem) = FindActiveListElement(fg);
+        var (directUiHwnd, listElem) = FindActiveListElement(target);
         if (directUiHwnd == IntPtr.Zero || listElem == null)
             return null;
 
@@ -193,12 +226,12 @@ public sealed class ExplorerInspector
             return null;
 
         // 重命名输入框激活时完全隐藏覆盖层，绝不遮挡正在编辑的文件名
-        if (IsInlineRenameActive(viewport))
+        if (targetIsForeground && IsInlineRenameActive(viewport))
             return null;
 
         string? currentDir = isFileDialog
-            ? ResolveFileDialogPath(fg)
-            : GetCurrentDirectoryCached(fg);
+            ? ResolveFileDialogPath(target)
+            : GetCurrentDirectoryCached(target);
 
         var items = new List<VisibleFolderItem>();
 
@@ -334,8 +367,42 @@ public sealed class ExplorerInspector
             return null;
         }
 
-        var occluders = CollectOccludingRectsAbove(fg, ignoreOverlayHwnd, viewport);
-        return new ExplorerSnapshot(fg, currentDir, viewport, items, occluders);
+        var occluders = CollectOccludingRectsAbove(
+            target, ignoreOverlayHwnd, viewport,
+            includeAllAboveWindows: !targetIsForeground, foregroundHwnd: fg);
+        return new ExplorerSnapshot(target, currentDir, viewport, items, occluders);
+    }
+
+    private void RememberStickyExplorer(IntPtr hwnd)
+    {
+        if (hwnd == _stickyExplorerHwnd) return;
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        _stickyExplorerHwnd = hwnd;
+        _stickyExplorerPid = pid;
+    }
+
+    private void ClearStickyExplorer()
+    {
+        _stickyExplorerHwnd = IntPtr.Zero;
+        _stickyExplorerPid = 0;
+    }
+
+    private IntPtr ResolveStickyExplorer()
+    {
+        var hwnd = _stickyExplorerHwnd;
+        if (hwnd == IntPtr.Zero) return IntPtr.Zero;
+        if (!IsWindow(hwnd))
+        {
+            ClearStickyExplorer();
+            return IntPtr.Zero;
+        }
+        GetWindowThreadProcessId(hwnd, out uint pid);
+        if (_stickyExplorerPid != 0 && pid != _stickyExplorerPid)
+        {
+            ClearStickyExplorer();
+            return IntPtr.Zero;
+        }
+        return hwnd;
     }
 
     private static bool IsInlineRenameActive(Rect viewport)
@@ -354,7 +421,9 @@ public sealed class ExplorerInspector
         }
     }
 
-    private static List<Rect> CollectOccludingRectsAbove(IntPtr explorerHwnd, IntPtr ignoreOverlayHwnd, Rect viewport)
+    private static List<Rect> CollectOccludingRectsAbove(
+        IntPtr explorerHwnd, IntPtr ignoreOverlayHwnd, Rect viewport,
+        bool includeAllAboveWindows = false, IntPtr foregroundHwnd = default)
     {
         var result = new List<Rect>();
         IntPtr cur = GetWindow(explorerHwnd, GW_HWNDPREV);
@@ -380,21 +449,34 @@ public sealed class ExplorerInspector
 
                 bool isIgnoredHelper =
                     cls.Equals("IME", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("MSCTFIME UI", StringComparison.OrdinalIgnoreCase) ||
                     cls.Equals("WorkerW", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("Progman", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase) ||
+                    cls.Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase) ||
                     cls.Equals("_SearchEditBoxFakeWindow", StringComparison.OrdinalIgnoreCase);
 
                 int exStyle = GetWindowLong(cur, GWL_EXSTYLE);
                 bool isTopmost = (exStyle & WS_EX_TOPMOST) != 0;
                 bool isClickThrough = (exStyle & WS_EX_TRANSPARENT) != 0;
+                bool isToolWindow = (exStyle & WS_EX_TOOLWINDOW) != 0;
                 bool hasTitle = GetWindowTextLength(cur) > 0;
                 bool isOwnedByExplorer = GetWindow(cur, GW_OWNER) == explorerHwnd;
 
+                // 常驻模式下资源管理器失焦时，任何位于其上方的普通应用窗口都应遮住标签；
+                // 无标题的边框窗口仅当前台窗口本身才计入，避免误把隐藏系统助手当遮挡物
+                bool isAboveNormalWindow = includeAllAboveWindows &&
+                    !isClickThrough && !isIgnoredHelper &&
+                    (hasTitle || (!isToolWindow && cur == foregroundHwnd));
+
                 // Clip known Explorer/WinUI3 popups & menus, visible non-click-through windows owned by
-                // this Explorer window (e.g. Win11 XAML flyouts/context menus), or real titled topmost windows
+                // this Explorer window (e.g. Win11 XAML flyouts/context menus), real titled topmost windows,
+                // or any normal window stacked above the Explorer while it is unfocused (常驻模式)
                 // (never clip nameless hidden Win10/11 IME or system helper windows!)
                 if (isKnownPopup ||
                     (isOwnedByExplorer && !isClickThrough && !isIgnoredHelper) ||
-                    (isTopmost && !isClickThrough && hasTitle))
+                    (isTopmost && !isClickThrough && hasTitle) ||
+                    isAboveNormalWindow)
                 {
                     if (GetWindowRect(cur, out var r))
                     {
@@ -409,7 +491,8 @@ public sealed class ExplorerInspector
                                 // Guard against invisible fullscreen overlays accidentally masking the entire list
                                 var inter = Rect.Intersect(ocRect, viewport);
                                 double coverRatio = (inter.Width * inter.Height) / vpArea;
-                                bool isSuspiciousFullscreenHelper = !isKnownPopup && coverRatio > 0.85 && (exStyle & WS_EX_TOOLWINDOW) != 0;
+                                bool isSuspiciousFullscreenHelper = !isKnownPopup && coverRatio > 0.85 &&
+                                    isToolWindow && !isOwnedByExplorer;
 
                                 bool isZeroAlpha = !isKnownPopup && (exStyle & WS_EX_LAYERED) != 0 &&
                                     GetLayeredWindowAttributes(cur, out _, out byte alpha, out uint flags) &&
@@ -700,6 +783,9 @@ public sealed class ExplorerInspector
 
     [DllImport("user32.dll")]
     private static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(IntPtr hWnd);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);

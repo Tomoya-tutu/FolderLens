@@ -118,6 +118,7 @@ public partial class DashboardWindow : Window
         RbFolderTranslateOff.IsChecked = s.FolderNameTranslateMode == FileNameTranslateMode.Off;
         RbFolderTranslateSuffix.IsChecked = s.FolderNameTranslateMode == FileNameTranslateMode.Suffix;
         RbFolderTranslateReplace.IsChecked = s.FolderNameTranslateMode == FileNameTranslateMode.Replace;
+        ChkPersistent.IsChecked = s.OverlayPersistent;
         RbPanelAuto.IsChecked = s.PanelTheme == PanelThemeMode.FollowSystem;
         RbPanelLight.IsChecked = s.PanelTheme == PanelThemeMode.Light;
         RbPanelDark.IsChecked = s.PanelTheme == PanelThemeMode.Dark;
@@ -291,6 +292,21 @@ public partial class DashboardWindow : Window
         _isLoadingUi = true;
         ChkAutoStart.IsChecked = StartupManager.IsEnabled();
         _isLoadingUi = false;
+    }
+
+    public void SyncPersistentCheckbox()
+    {
+        _isLoadingUi = true;
+        ChkPersistent.IsChecked = _store.Settings.OverlayPersistent;
+        _isLoadingUi = false;
+    }
+
+    private void ChkPersistent_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isLoadingUi) return;
+        _store.Settings.OverlayPersistent = ChkPersistent.IsChecked == true;
+        _store.SaveSettings();
+        _overlay.ApplySettings();
     }
 
     private void ChkAutoStart_Changed(object sender, RoutedEventArgs e)

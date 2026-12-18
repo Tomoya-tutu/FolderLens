@@ -58,6 +58,9 @@ public sealed class AppSettings
     public TagVisualStyle VisualStyle { get; set; } = TagVisualStyle.SoftPill;
     public PanelThemeMode PanelTheme { get; set; } = PanelThemeMode.FollowSystem;
 
+    // 常驻显示：资源管理器失去焦点后仍保留标签，被上层窗口遮挡或所属窗口最小化时自动隐藏
+    public bool OverlayPersistent { get; set; } = true;
+
     // 文件名称翻译显示模式（仅对文件生效，不改名、不移动原文件）
     public FileNameTranslateMode FileNameTranslateMode { get; set; } = FileNameTranslateMode.Suffix;
 

@@ -396,10 +396,17 @@
                                 </Grid>
 
                                 <Border Background="{DynamicResource SubCardBg}" CornerRadius="6" Padding="10,8" Margin="0,10,0,0">
-                                    <CheckBox x:Name="ChkAutoStart"
-                                              Content="开机自动启动（静默驻留右下角托盘，不弹出控制面板，无需管理员权限）"
-                                              Checked="ChkAutoStart_Changed"
-                                              Unchecked="ChkAutoStart_Changed"/>
+                                    <StackPanel>
+                                        <CheckBox x:Name="ChkPersistent"
+                                                  Content="常驻显示（资源管理器失去焦点后仍保留标签；被上层窗口遮挡或所属窗口最小化时自动隐藏）"
+                                                  Margin="0,0,0,8"
+                                                  Checked="ChkPersistent_Changed"
+                                                  Unchecked="ChkPersistent_Changed"/>
+                                        <CheckBox x:Name="ChkAutoStart"
+                                                  Content="开机自动启动（静默驻留右下角托盘，不弹出控制面板，无需管理员权限）"
+                                                  Checked="ChkAutoStart_Changed"
+                                                  Unchecked="ChkAutoStart_Changed"/>
+                                    </StackPanel>
                                 </Border>
                             </StackPanel>
                         </Border>
