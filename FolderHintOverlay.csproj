@@ -7,7 +7,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <!-- WinForms 分析器误报：本项目是 WPF，DPI 感知必须在 manifest 里声明 -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
     <AssemblyName>FolderHintOverlay</AssemblyName>
     <Version>1.0.0</Version>
     <AssemblyVersion>1.0.0.0</AssemblyVersion>

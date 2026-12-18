@@ -56,6 +56,13 @@ public partial class OverlayWindow : Window
         ForceRefreshNow();
     }
 
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        // 开机自启时系统缩放可能晚于程序启动生效，DPI 变化后必须重新计算坐标与字号
+        base.OnDpiChanged(oldDpi, newDpi);
+        ForceRefreshNow();
+    }
+
     public event Action<IntPtr>? HandleReady;
 
     public void ForceRefreshNow()

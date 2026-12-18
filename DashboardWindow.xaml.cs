@@ -80,6 +80,18 @@ public partial class DashboardWindow : Window
         base.OnClosing(e);
     }
 
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        // 开机自启阶段缩放晚到生效时，强制按新 DPI 重新排版，避免字体被系统拉伸发糊
+        base.OnDpiChanged(oldDpi, newDpi);
+        Dispatcher.BeginInvoke(() =>
+        {
+            InvalidateMeasure();
+            InvalidateVisual();
+            RefreshCacheGrid();
+        });
+    }
+
     private void LoadSettingsIntoUi()
     {
         _isLoadingUi = true;
