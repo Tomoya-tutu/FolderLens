@@ -407,15 +407,32 @@
                         <!-- File Name Translation Card -->
                         <Border Style="{StaticResource CardStyle}">
                             <StackPanel>
-                                <TextBlock Text="文件名称翻译（只读显示，不改名、不移动原文件）" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,8"/>
+                                <TextBlock Text="名称翻译（只读显示，不改名、不移动原文件）" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,8"/>
 
-                                <WrapPanel Margin="0,0,0,6">
-                                    <RadioButton x:Name="RbTranslateOff" GroupName="TranslateModeGroup" Content="关闭显示" Margin="0,0,18,0" Checked="TranslateMode_Checked"/>
-                                    <RadioButton x:Name="RbTranslateSuffix" GroupName="TranslateModeGroup" Content="同款后缀标签（原名后追加译文，默认）" Margin="0,0,18,0" Checked="TranslateMode_Checked"/>
-                                    <RadioButton x:Name="RbTranslateReplace" GroupName="TranslateModeGroup" Content="替代显示（原位置显示中文译名）" Checked="TranslateMode_Checked"/>
-                                </WrapPanel>
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="文件显示模式" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{DynamicResource TextSecondary}"/>
+                                    <WrapPanel Grid.Row="0" Grid.Column="1" Margin="0,0,0,6">
+                                        <RadioButton x:Name="RbTranslateOff" GroupName="FileTranslateModeGroup" Content="关闭显示" Margin="0,0,18,0" Checked="TranslateMode_Checked"/>
+                                        <RadioButton x:Name="RbTranslateSuffix" GroupName="FileTranslateModeGroup" Content="同款后缀标签（原名后追加译文，默认）" Margin="0,0,18,0" Checked="TranslateMode_Checked"/>
+                                        <RadioButton x:Name="RbTranslateReplace" GroupName="FileTranslateModeGroup" Content="替代显示（原位置显示中文译名）" Checked="TranslateMode_Checked"/>
+                                    </WrapPanel>
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="文件夹显示模式" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{DynamicResource TextSecondary}"/>
+                                    <WrapPanel Grid.Row="1" Grid.Column="1">
+                                        <RadioButton x:Name="RbFolderTranslateOff" GroupName="FolderTranslateModeGroup" Content="关闭显示" Margin="0,0,18,0" Checked="FolderTranslateMode_Checked"/>
+                                        <RadioButton x:Name="RbFolderTranslateSuffix" GroupName="FolderTranslateModeGroup" Content="同款后缀标签（原名后追加译文，默认）" Margin="0,0,18,0" Checked="FolderTranslateMode_Checked"/>
+                                        <RadioButton x:Name="RbFolderTranslateReplace" GroupName="FolderTranslateModeGroup" Content="替代显示（原位置显示中文译名）" Checked="FolderTranslateMode_Checked"/>
+                                    </WrapPanel>
+                                </Grid>
 
-                                <TextBlock Text="仅翻译文件（文件夹仍显示原有说明标签），保留原扩展名。覆盖层全程点击穿透，右键菜单、悬停提示、重命名输入框等会自动避让，不影响正常打开/拖动/改名。翻译使用当前档位的 AI 模型（L0/L1 时自动选用已配置的本地或云端模型），结果本地缓存。" Foreground="{DynamicResource TextMuted}" FontSize="11.5" TextWrapping="Wrap"/>
+                                <TextBlock Text="文件与文件夹的显示模式相互独立设置，保留原扩展名。文件夹开启翻译后，原有说明标签仍会显示在译文/原名之后。覆盖层全程点击穿透，右键菜单、悬停提示、重命名输入框等会自动避让，不影响正常打开/拖动/改名。翻译使用当前档位的 AI 模型（L0/L1 时自动选用已配置的本地或云端模型），结果本地缓存。" Foreground="{DynamicResource TextMuted}" FontSize="11.5" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
 

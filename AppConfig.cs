@@ -61,6 +61,9 @@ public sealed class AppSettings
     // 文件名称翻译显示模式（仅对文件生效，不改名、不移动原文件）
     public FileNameTranslateMode FileNameTranslateMode { get; set; } = FileNameTranslateMode.Suffix;
 
+    // 文件夹名称翻译显示模式（与文件独立设置，不改名、不移动原目录）
+    public FileNameTranslateMode FolderNameTranslateMode { get; set; } = FileNameTranslateMode.Suffix;
+
     // Cache & Change Detection
     public bool AutoReanalyzeOnChange { get; set; } = true;
 

@@ -115,6 +115,9 @@ public partial class DashboardWindow : Window
         RbTranslateOff.IsChecked = s.FileNameTranslateMode == FileNameTranslateMode.Off;
         RbTranslateSuffix.IsChecked = s.FileNameTranslateMode == FileNameTranslateMode.Suffix;
         RbTranslateReplace.IsChecked = s.FileNameTranslateMode == FileNameTranslateMode.Replace;
+        RbFolderTranslateOff.IsChecked = s.FolderNameTranslateMode == FileNameTranslateMode.Off;
+        RbFolderTranslateSuffix.IsChecked = s.FolderNameTranslateMode == FileNameTranslateMode.Suffix;
+        RbFolderTranslateReplace.IsChecked = s.FolderNameTranslateMode == FileNameTranslateMode.Replace;
         RbPanelAuto.IsChecked = s.PanelTheme == PanelThemeMode.FollowSystem;
         RbPanelLight.IsChecked = s.PanelTheme == PanelThemeMode.Light;
         RbPanelDark.IsChecked = s.PanelTheme == PanelThemeMode.Dark;
@@ -436,6 +439,21 @@ public partial class DashboardWindow : Window
         _store.Settings.FileNameTranslateMode = RbTranslateReplace.IsChecked == true
             ? FileNameTranslateMode.Replace
             : RbTranslateSuffix.IsChecked == true
+                ? FileNameTranslateMode.Suffix
+                : FileNameTranslateMode.Off;
+
+        _store.SaveSettings();
+        _explainer.Translator.NotifySettingsChanged();
+        _overlay.ApplySettings();
+    }
+
+    private void FolderTranslateMode_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_isLoadingUi) return;
+
+        _store.Settings.FolderNameTranslateMode = RbFolderTranslateReplace.IsChecked == true
+            ? FileNameTranslateMode.Replace
+            : RbFolderTranslateSuffix.IsChecked == true
                 ? FileNameTranslateMode.Suffix
                 : FileNameTranslateMode.Off;
 

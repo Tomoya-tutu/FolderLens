@@ -151,6 +151,7 @@ public partial class OverlayWindow : Window
                 // Always force real-time per-row pixel luminance sampling (100% independent of Dashboard theme!)
                 var rowVisuals = SampleRowBackgrounds(snapshot.ViewportPx, snapshot.Items);
                 var translateMode = _store.Settings.FileNameTranslateMode;
+                var folderTranslateMode = _store.Settings.FolderNameTranslateMode;
 
                 var drawList = new List<OverlayRow>(snapshot.Items.Count);
                 var sigBuilder = new System.Text.StringBuilder(512);
@@ -158,7 +159,8 @@ public partial class OverlayWindow : Window
                           .Append(snapshot.ViewportPx.Top).Append(',')
                           .Append(snapshot.ViewportPx.Width).Append(',')
                           .Append(snapshot.ViewportPx.Height).Append('|')
-                          .Append((int)translateMode).Append('|');
+                          .Append((int)translateMode).Append(':')
+                          .Append((int)folderTranslateMode).Append('|');
 
                 foreach (var occ in snapshot.OccludingRectsPx)
                 {
@@ -183,7 +185,9 @@ public partial class OverlayWindow : Window
                     if (item.IsFolder)
                     {
                         hint = _explainer.GetOrRequestHint(item.Name, item.FullPath);
-                        if (hint == null) continue;
+                        if (folderTranslateMode != FileNameTranslateMode.Off)
+                            translation = _explainer.Translator.GetTranslation(item.Name, item.FullPath, isFolder: true);
+                        if (hint == null && string.IsNullOrEmpty(translation)) continue;
                     }
                     else
                     {
@@ -199,7 +203,8 @@ public partial class OverlayWindow : Window
                               .Append((int)item.NameColumnRightPx).Append(':')
                               .Append(darkRow ? 'D' : 'L').Append(':')
                               .Append(visual.Item1.ToArgb()).Append(':')
-                              .Append(hint != null ? hint.Text : translation).Append(':')
+                              .Append(hint != null ? hint.Text : "").Append(':')
+                              .Append(translation ?? "").Append(':')
                               .Append(hint != null ? (int)hint.Tone : 0).Append(';');
                 }
 
@@ -385,21 +390,50 @@ public partial class OverlayWindow : Window
             }
 
             var hint = row.Hint;
+            string folderTranslation = row.Translation ?? "";
+            bool replaceFolderName = s.FolderNameTranslateMode == FileNameTranslateMode.Replace
+                                     && folderTranslation.Length > 0;
+            bool suffixFolderTranslation = s.FolderNameTranslateMode == FileNameTranslateMode.Suffix
+                                           && folderTranslation.Length > 0;
+
+            if (replaceFolderName)
+            {
+                AddReplacedName(item, folderTranslation, row, textLeftLocal, rowTopLocal,
+                    rowHeightLocal, nameColRightLocal, explorerNameFontSize);
+            }
+            if (hint == null && !suffixFolderTranslation) continue;
+
+            string measureName = replaceFolderName ? folderTranslation : item.Name;
+            double nameWidth = MeasureTextWidth(measureName, explorerNameFontSize, scaleX);
+            double cursorLocal = textLeftLocal + nameWidth + tagGap;
+            double maxRightLocal = nameColRightLocal - 8.0;
+
+            if (suffixFolderTranslation)
+            {
+                double availableTransWidth = maxRightLocal - cursorLocal;
+                if (availableTransWidth >= 48)
+                {
+                    var transEl = BuildTagElement(folderTranslation, HintTone.Normal, row.IsDarkRow,
+                        availableTransWidth, rowHeightLocal, tagOpacity, tagFontSize, isMinimalText);
+                    double transTopLocal = rowTopLocal + Math.Max(0, (rowHeightLocal - transEl.DesiredSize.Height) / 2.0);
+                    Canvas.SetLeft(transEl, cursorLocal);
+                    Canvas.SetTop(transEl, transTopLocal);
+                    OverlayCanvas.Children.Add(transEl);
+                    cursorLocal += Math.Min(availableTransWidth, transEl.DesiredSize.Width) + tagGap;
+                }
+            }
+
             if (hint == null) continue;
 
-            double nameWidth = MeasureTextWidth(item.Name, explorerNameFontSize, scaleX);
-            double hintLeftLocal = textLeftLocal + nameWidth + tagGap;
-            double maxRightLocal = nameColRightLocal - 8.0;
-            double availableHintWidth = maxRightLocal - hintLeftLocal;
-
-            // Skip inline tag if folder name is too long (avoid colliding with Modified Date column)
+            double availableHintWidth = maxRightLocal - cursorLocal;
+            // Skip inline hint if name/translation is too long (avoid colliding with Modified Date column)
             if (availableHintWidth < 48)
                 continue;
 
             var hintEl = BuildTagElement(hint.Text, hint.Tone, row.IsDarkRow,
                 availableHintWidth, rowHeightLocal, tagOpacity, tagFontSize, isMinimalText);
             double hintTopLocal = rowTopLocal + Math.Max(0, (rowHeightLocal - hintEl.DesiredSize.Height) / 2.0);
-            Canvas.SetLeft(hintEl, hintLeftLocal);
+            Canvas.SetLeft(hintEl, cursorLocal);
             Canvas.SetTop(hintEl, hintTopLocal);
             OverlayCanvas.Children.Add(hintEl);
         }
@@ -467,6 +501,14 @@ public partial class OverlayWindow : Window
         }
         string display = translation + ext;
 
+        AddReplacedName(item, display, row, textLeftLocal, rowTopLocal, rowHeightLocal, nameColRightLocal, fontSize);
+    }
+
+    private void AddReplacedName(
+        VisibleFolderItem item, string display, OverlayRow row,
+        double textLeftLocal, double rowTopLocal, double rowHeightLocal, double nameColRightLocal,
+        double fontSize)
+    {
         // Inset 1px vertically so Explorer's row borders/highlight edges stay intact
         double left = Math.Max(0, textLeftLocal - 3);
         double width = nameColRightLocal - 6 - left;

@@ -28,12 +28,15 @@ public sealed class FileNameTranslator : IDisposable
         _ = Task.Run(WorkerLoopAsync);
     }
 
-    public string? GetTranslation(string fileName, string? fullPath)
+    public string? GetTranslation(string fileName, string? fullPath, bool isFolder = false)
     {
-        if (_store.Settings.FileNameTranslateMode == FileNameTranslateMode.Off)
+        var mode = isFolder
+            ? _store.Settings.FolderNameTranslateMode
+            : _store.Settings.FileNameTranslateMode;
+        if (mode == FileNameTranslateMode.Off)
             return null;
 
-        string? baseName = ResolveBaseName(fileName, fullPath);
+        string? baseName = ResolveBaseName(fileName, fullPath, isFolder);
         if (string.IsNullOrWhiteSpace(baseName))
             return null;
 
@@ -87,7 +90,8 @@ public sealed class FileNameTranslator : IDisposable
 
             var batch = new List<PendingItem>();
             var seenBases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            bool modeOff = _store.Settings.FileNameTranslateMode == FileNameTranslateMode.Off;
+            bool modeOff = _store.Settings.FileNameTranslateMode == FileNameTranslateMode.Off &&
+                           _store.Settings.FolderNameTranslateMode == FileNameTranslateMode.Off;
 
             while (batch.Count < 12 && _pending.TryDequeue(out var item))
             {
@@ -167,10 +171,14 @@ public sealed class FileNameTranslator : IDisposable
         return null;
     }
 
-    private static string? ResolveBaseName(string fileName, string? fullPath)
+    private static string? ResolveBaseName(string fileName, string? fullPath, bool isFolder)
     {
         string displayName = (fileName ?? "").Trim();
         if (displayName.Length == 0) return null;
+
+        // 文件夹名整体作为主名，名字里的点不是扩展名
+        if (isFolder)
+            return displayName;
 
         if (!string.IsNullOrWhiteSpace(fullPath))
         {
